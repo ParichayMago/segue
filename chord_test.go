@@ -83,6 +83,12 @@ func TestTransposeSpelling(t *testing.T) {
 		{"Am", "Cm", []string{"Am", "G", "C", "Dm", "E7", "F", "C/E"}, []string{"Cm", "Bb", "Eb", "Fm", "G7", "Ab", "Eb/G"}},
 		{"Eb", "D", []string{"Eb", "Ab", "Bb", "Cm", "Fm", "Db"}, []string{"D", "G", "A", "Bm", "Em", "C"}},
 		{"G", "G", []string{"A#", "Gb/Db"}, []string{"A#", "Gb/Db"}},
+		// A root shown under a plain name (B for Cb, E for Fb, D for Ebb in
+		// Gb) keeps its bass notes in the key's flats or sharps.
+		{"G", "Gb", []string{"C/D", "C/E", "C/G", "F/A", "F/C", "Eb/G", "Eb/Bb", "D/F#"}, []string{"B/Db", "B/Eb", "B/Gb", "E/Ab", "E/B", "D/Gb", "D/A", "Db/F"}},
+		{"C", "Db", []string{"Bb/D", "Bb/F", "Bb/C"}, []string{"B/Eb", "B/Gb", "B/Db"}},
+		{"G", "F#", []string{"F#m7b5/A", "F#m7b5/C", "F#m7b5/E"}, []string{"Fm7b5/G#", "Fm7b5/B", "Fm7b5/D#"}},
+		{"G", "B", []string{"G/B", "C/E", "D/F#"}, []string{"B/D#", "E/G#", "F#/A#"}},
 	}
 	for _, tt := range tests {
 		from, _, _ := parseKey(tt.from)

@@ -161,18 +161,26 @@ var (
 // same table suits major and minor keys.
 var degreeStep = [12]int{0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6}
 
-// spell names a pitch the way it is written relative to base, so that in E the
-// seventh is D# while in F it is Eb. Names a band chart wouldn't use (Cb, E#,
-// double sharps and flats) are replaced by their plain equivalents.
-func spell(pitch int, base note) note {
+// strictSpell names a pitch the way theory writes it relative to base, so
+// that in E the seventh is D# while in F it is Eb. The name can be one no
+// chart would use: the fourth of Gb is Cb, and its flat sixth is Ebb.
+func strictSpell(pitch int, base note) note {
 	pitch = mod12(pitch)
 	n := note{letter: (base.letter + degreeStep[mod12(pitch-base.pitch())]) % 7}
 	n.acc = mod12(pitch-letterPitch[n.letter]+6) - 6
+	return n
+}
+
+// spell names a pitch relative to base as a band chart would write it: as
+// strictSpell does, except that Cb, E#, double sharps and the like are
+// replaced by their plain equivalents.
+func spell(pitch int, base note) note {
+	n := strictSpell(pitch, base)
 	if n.acc < -1 || n.acc > 1 || n.awkward() {
 		if base.acc < 0 {
-			return flatNames[pitch]
+			return flatNames[mod12(pitch)]
 		}
-		return sharpNames[pitch]
+		return sharpNames[mod12(pitch)]
 	}
 	return n
 }
@@ -208,7 +216,12 @@ func (t transposer) chord(c chord) chord {
 	out := c
 	out.root = spell(c.root.pitch()+t.shift, t.tonic)
 	if c.hasBass {
-		out.bass = spell(c.bass.pitch()+t.shift, out.root)
+		// The bass is spelled against what the root really is in the key, not
+		// against the plain name it may be shown under. The fourth of Gb is
+		// written B but is Cb, so over it the bass notes are Db and Eb, in
+		// flats like the rest of the chart, not the C# and D# of a true B.
+		root := strictSpell(c.root.pitch()+t.shift, t.tonic)
+		out.bass = spell(c.bass.pitch()+t.shift, root)
 	}
 	return out
 }
