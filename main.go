@@ -243,9 +243,10 @@ func makePlan(s *song, opts options) (plan, error) {
 	} else if shift != 0 && source != unknown {
 		p.to = keyAt(p.from.tonic.pitch()+shift, p.from.minor)
 	}
-	// Asking for the key the song is already in, under its other name (Gb
-	// for a song in F#), renames the chords without moving them.
-	p.t = transposer{shift: shift, tonic: p.to.tonic, respell: p.to != p.from}
+	// Asking for a key by name means the chords are to be spelled for it,
+	// even when the song is in that key already: a song in Bb typed with A#
+	// and D# is put right, and one in F# can be turned into Gb.
+	p.t = transposer{shift: shift, tonic: p.to.tonic, respell: opts.key != ""}
 	p.keys = keyMap{main: p.t}
 	if source != unknown && !p.t.idle() {
 		for _, local := range localKeys(s.partChords(), s.keyChanges, p.from) {
@@ -261,8 +262,11 @@ func makePlan(s *song, opts options) (plan, error) {
 		p.summary = fmt.Sprintf(" in %s (moved from %s)", p.to, p.from)
 	case source == stated || opts.key != "":
 		p.keyLine = "Key: " + p.to.String()
-		if p.t.respell {
+		switch {
+		case p.t.respell && p.to != p.from:
 			p.summary = fmt.Sprintf(" in %s (written in %s before)", p.to, p.from)
+		case p.t.respell:
+			p.summary = fmt.Sprintf(" with its chords spelled for %s", p.to)
 		}
 	case s.keyText != "":
 		p.keyLine = "Key: " + s.keyText

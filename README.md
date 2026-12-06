@@ -29,6 +29,9 @@ segue SONG -key Eb -save NEW   write the song file itself in the new key
 - `-key` takes names like `G`, `Eb`, `F#m`. For a song in a minor key, `-key C`
   means C minor. A key nobody writes is given its usual name: `-key A#` puts
   the song in Bb.
+- Asking for the key a song is already in puts its spelling right: a song in
+  Bb typed with A# and D# comes out with Bb and Eb. Without `-key` a song is
+  shown the way it was typed.
 - A part of the song that sits in another key, such as a last chorus lifted a
   half step, has its chords spelled for that key. segue tells this from the
   chords; a line `{key: Db}` before the part says it outright.

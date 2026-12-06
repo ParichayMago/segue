@@ -622,7 +622,6 @@ func TestAskingForTheSameKeyUnderItsOtherName(t *testing.T) {
 		"Gb B  Db Ebm Bbm/Db",
 		"La la la la  la",
 	))
-	// Asked for under its own name, the song is shown as it was written.
 	check(t, chart(t, song, "-key", "F#"), lines(
 		"Key: F#",
 		"",
@@ -745,6 +744,67 @@ func TestKeyChangeNamedInTheFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, string(got), "{key: Eb}\n[Eb]La [Ab]la [Bb]la\n\n{key: C}\n[F]La [C]la\n[Am]la\n")
+}
+
+const sharpTypedSong = `Sent Song
+Key: Bb
+
+Verse:
+[A#]Walking [D#]down the [F]line with [gm]you
+[D#]Never [A#/D]looking [Cm7]back [F7]
+
+Outro: A#  D#  F  A#
+`
+
+func TestAskingForTheKeyASongIsInPutsItsSpellingRight(t *testing.T) {
+	check(t, chart(t, sharpTypedSong, "-key", "Bb"), lines(
+		"Sent Song",
+		"Key: Bb",
+		"",
+		"[Verse]",
+		"Bb      Eb       F         Gm",
+		"Walking down the line with you",
+		"Eb    Bb/D    Cm7  F7",
+		"Never looking back",
+		"",
+		"[Outro]",
+		"Bb  Eb  F  Bb",
+	))
+
+	saved := filepath.Join(t.TempDir(), "saved.txt")
+	out, errOut, code := segue(t, sharpTypedSong, "-key", "Bb", "-save", saved)
+	if code != 0 || !strings.Contains(out, "with its chords spelled for Bb") {
+		t.Fatalf("code %d: %s%s", code, out, errOut)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, string(got), lines(
+		"Sent Song",
+		"Key: Bb",
+		"",
+		"Verse:",
+		"[Bb]Walking [Eb]down the [F]line with [gm]you",
+		"[Eb]Never [Bb/D]looking [Cm7]back [F7]",
+		"",
+		"Outro: Bb  Eb  F  Bb",
+	))
+
+	// Without -key the song is shown, and saved, the way it was typed.
+	if out := chart(t, sharpTypedSong); !strings.Contains(out, "A#      D#       F         Gm") {
+		t.Errorf("plain chart changed the spelling:\n%s", out)
+	}
+	if out := chart(t, sharpTypedSong, "-up", "12"); !strings.Contains(out, "A#  D#  F  A#") {
+		t.Errorf("-up 12 changed the spelling:\n%s", out)
+	}
+
+	// The same goes when the file doesn't name its key.
+	unnamed := "[A#]La [D#]la [F]la [A#]la\n"
+	out, errOut, _ = segue(t, unnamed, "-key", "Bb")
+	if !strings.Contains(out, "Bb Eb F  Bb") || !strings.Contains(errOut, "it's Bb") {
+		t.Errorf("unnamed key: %s%s", out, errOut)
+	}
 }
 
 func TestMajorAndMinorKeys(t *testing.T) {

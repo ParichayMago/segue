@@ -193,8 +193,8 @@ type transposer struct {
 	shift int
 	tonic note
 
-	// respell renames chords for the key even when shift is 0, which turns a
-	// song written in F# into one written in Gb.
+	// respell renames chords for the key even when shift is 0, which puts
+	// right a song in Bb that was typed with A# and D#.
 	respell bool
 }
 
