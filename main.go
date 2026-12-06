@@ -222,18 +222,20 @@ func makePlan(s *song, opts options) (plan, error) {
 		}
 		if target.minor != p.from.minor {
 			if modeGiven {
-				same := key{target.tonic, p.from.minor}
+				same := key{target.tonic, p.from.minor}.usual()
 				return p, fmt.Errorf("the song is in %s, but %s is a %s key. Use -key %s to keep it %s, or -up/-down to move it by semitones",
 					p.from.describe(), target, modeName(target.minor), same, modeName(same.minor))
 			}
 			target.minor = p.from.minor
 		}
-		p.to = target
+		p.to = target.usual()
 		shift = mod12(target.tonic.pitch() - p.from.tonic.pitch())
 	} else if shift != 0 && source != unknown {
 		p.to = keyAt(p.from.tonic.pitch()+shift, p.from.minor)
 	}
-	p.t = transposer{shift: shift, tonic: p.to.tonic}
+	// Asking for the key the song is already in, under its other name (Gb
+	// for a song in F#), renames the chords without moving them.
+	p.t = transposer{shift: shift, tonic: p.to.tonic, respell: p.to != p.from}
 
 	switch {
 	case shift != 0 && source != unknown:
@@ -241,6 +243,9 @@ func makePlan(s *song, opts options) (plan, error) {
 		p.summary = fmt.Sprintf(" in %s (moved from %s)", p.to, p.from)
 	case source == stated || opts.key != "":
 		p.keyLine = "Key: " + p.to.String()
+		if p.t.respell {
+			p.summary = fmt.Sprintf(" in %s (written in %s before)", p.to, p.from)
+		}
 	case s.keyText != "":
 		p.keyLine = "Key: " + s.keyText
 	}

@@ -15,7 +15,7 @@ func rewrite(s *song, t transposer, newKey func(key) key) []byte {
 	}
 	for _, ln := range s.src {
 		text := ln.raw
-		if t.shift != 0 {
+		if !t.idle() {
 			switch ln.kind {
 			case srcInline:
 				text = bracketRE.ReplaceAllStringFunc(ln.raw, func(b string) string {

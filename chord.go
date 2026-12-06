@@ -192,10 +192,17 @@ func (n note) awkward() bool {
 type transposer struct {
 	shift int
 	tonic note
+
+	// respell renames chords for the key even when shift is 0, which turns a
+	// song written in F# into one written in Gb.
+	respell bool
 }
 
+// idle reports whether chords pass through exactly as they were written.
+func (t transposer) idle() bool { return t.shift == 0 && !t.respell }
+
 func (t transposer) chord(c chord) chord {
-	if t.shift == 0 {
+	if t.idle() {
 		return c
 	}
 	out := c
@@ -258,7 +265,7 @@ func (t transposer) show(m mark) string {
 // write gives the mark as it goes into a saved song file: moved to the new
 // key, with chord letters in the case they were typed in.
 func (t transposer) write(m mark) string {
-	if t.shift == 0 || m.chords == 0 {
+	if t.idle() || m.chords == 0 {
 		return m.raw
 	}
 	return m.join(func(c chord) string { return t.chord(c).typed() })

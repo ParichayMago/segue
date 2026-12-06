@@ -589,6 +589,59 @@ func TestBreakingKeepsEverything(t *testing.T) {
 	}
 }
 
+func TestKeysNobodyWritesGetTheirUsualName(t *testing.T) {
+	row := "Key: G\nG  D/F#  Em7  C\n"
+	tests := []struct{ asked, want string }{
+		{"A#", "Key: Bb (moved from G)\n\nBb  F/A   Gm7  Eb\n"},
+		{"D#", "Key: Eb (moved from G)\n\nEb  Bb/D  Cm7  Ab\n"},
+		{"G#", "Key: Ab (moved from G)\n\nAb  Eb/G  Fm7  Db\n"},
+		{"a#", "Key: Bb (moved from G)\n\nBb  F/A   Gm7  Eb\n"},
+		// Keys that are written both ways come out the way they were asked for.
+		{"F#", "Key: F# (moved from G)\n\nF#  C#/F  D#m7  B\n"},
+		{"Gb", "Key: Gb (moved from G)\n\nGb  Db/F  Ebm7  B\n"},
+	}
+	for _, tt := range tests {
+		check(t, chart(t, row, "-key", tt.asked), tt.want)
+	}
+
+	minorRow := "Key: Am\nAm  Dm  E7\n"
+	check(t, chart(t, minorRow, "-key", "Dbm"), "Key: C#m (moved from Am)\n\nC#m  F#m  G#7\n")
+	check(t, chart(t, minorRow, "-key", "Gb"), "Key: F#m (moved from Am)\n\nF#m  Bm  C#7\n")
+
+	// A hint about the key to use offers the usual name too.
+	if _, errOut, _ := segue(t, row, "-key", "A#m"); !strings.Contains(errOut, "-key Bb ") {
+		t.Errorf("-key A#m on a major song: %q", errOut)
+	}
+}
+
+func TestAskingForTheSameKeyUnderItsOtherName(t *testing.T) {
+	song := "Key: F#\n[F#]La [B]la [C#]la [d#m]la [A#m/C#]la\n"
+	check(t, chart(t, song, "-key", "Gb"), lines(
+		"Key: Gb",
+		"",
+		"Gb B  Db Ebm Bbm/Db",
+		"La la la la  la",
+	))
+	// Asked for under its own name, the song is shown as it was written.
+	check(t, chart(t, song, "-key", "F#"), lines(
+		"Key: F#",
+		"",
+		"F# B  C# D#m A#m/C#",
+		"La la la la  la",
+	))
+
+	saved := filepath.Join(t.TempDir(), "saved.txt")
+	out, errOut, code := segue(t, song, "-key", "Gb", "-save", saved)
+	if code != 0 || !strings.Contains(out, "in Gb (written in F# before)") {
+		t.Fatalf("code %d: %s%s", code, out, errOut)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, string(got), "Key: Gb\n[Gb]La [B]la [Db]la [ebm]la [Bbm/Db]la\n")
+}
+
 func TestMajorAndMinorKeys(t *testing.T) {
 	minorSong := "{key: Am}\n[Am]La [Dm]la [E7]la\n"
 	// A bare key name follows the song: C for a minor song means C minor.

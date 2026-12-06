@@ -58,6 +58,23 @@ var (
 	minorTonics = [12]note{{0, 0}, {0, 1}, {1, 0}, {2, -1}, {2, 0}, {3, 0}, {3, 1}, {4, 0}, {4, 1}, {5, 0}, {6, -1}, {6, 0}}
 )
 
+// usual gives the name a key is actually written under. A#, D# and G# major
+// and Db and Gb minor would need more sharps or flats than a key signature
+// holds, so they are written as Bb, Eb, Ab, C#m and F#m. Keys with two real
+// names, such as F# and Gb, are left as they were asked for.
+func (k key) usual() key {
+	names := []string{"A#", "D#", "G#"}
+	if k.minor {
+		names = []string{"Dbm", "Gbm"}
+	}
+	for _, name := range names {
+		if k.String() == name {
+			return keyAt(k.tonic.pitch(), k.minor)
+		}
+	}
+	return k
+}
+
 // keyAt gives the usual name for the key on a pitch: Eb rather than D#, F#m
 // rather than Gbm.
 func keyAt(pitch int, minor bool) key {

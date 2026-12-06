@@ -27,7 +27,8 @@ segue SONG -key Eb -save NEW   write the song file itself in the new key
 ```
 
 - `-key` takes names like `G`, `Eb`, `F#m`. For a song in a minor key, `-key C`
-  means C minor.
+  means C minor. A key nobody writes is given its usual name: `-key A#` puts
+  the song in Bb.
 - `-save` writes a copy of your file with only the chords (and the key, if the
   file names it) changed, so nothing needs retyping. Chords written above the
   words stay above the same words.
