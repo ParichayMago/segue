@@ -26,6 +26,7 @@ type line struct {
 	kind lineKind
 	text string // section label, comment or verbatim text
 	segs []seg  // lyricLine only
+	part int    // which part of the song the line is in
 }
 
 type srcKind int
@@ -41,6 +42,7 @@ const (
 // in it when the song is saved in another key.
 type srcLine struct {
 	raw      string
+	part     int    // which part of the song the line is in
 	eol      string // the line ending as found: "\n", "\r\n", or "" at end of file
 	kind     srcKind
 	from, to int
@@ -61,6 +63,13 @@ type song struct {
 	meta    []metaItem
 	lines   []line
 
+	// The song is divided into parts at headings and blank lines, numbered
+	// from 0. A part can sit in a key of its own, as a last chorus does
+	// when it lifts a half step; keyChanges holds the keys the file itself
+	// declares part-way through, by the part each takes effect in.
+	parts      int
+	keyChanges map[int]key
+
 	// unread lists brackets that were left as written because they hold
 	// nothing segue understands.
 	unread []unread
@@ -72,6 +81,15 @@ type song struct {
 // chords lists every chord in the song in playing order.
 func (s *song) chords() []chord {
 	var out []chord
+	for _, part := range s.partChords() {
+		out = append(out, part...)
+	}
+	return out
+}
+
+// partChords lists the chords of each part of the song in playing order.
+func (s *song) partChords() [][]chord {
+	out := make([][]chord, s.parts)
 	for _, ln := range s.lines {
 		for _, sg := range ln.segs {
 			if sg.mark == nil {
@@ -79,7 +97,7 @@ func (s *song) chords() []chord {
 			}
 			for _, p := range sg.mark.parts {
 				if p.isChord {
-					out = append(out, p.chord)
+					out[ln.part] = append(out[ln.part], p.chord)
 				}
 			}
 		}
@@ -365,6 +383,7 @@ type parser struct {
 	i        int
 	preamble bool
 	inTab    bool
+	keyNow   *key // key declared part-way through the song, once there is one
 }
 
 func parseSong(data []byte) *song {
@@ -388,18 +407,36 @@ func parseSong(data []byte) *song {
 	}
 	p := &parser{s: s, preamble: true}
 	for p.i < len(s.src) {
+		idx := p.i
 		p.step()
+		s.src[idx].part = s.parts
 	}
+	s.parts++
 	return s
 }
 
-func (p *parser) add(ln line) { p.s.lines = append(p.s.lines, ln) }
+func (p *parser) add(ln line) {
+	ln.part = p.s.parts
+	p.s.lines = append(p.s.lines, ln)
+}
+
+// newPart starts a new part of the song.
+func (p *parser) newPart() {
+	p.s.parts++
+	if p.keyNow != nil {
+		if p.s.keyChanges == nil {
+			p.s.keyChanges = map[int]key{}
+		}
+		p.s.keyChanges[p.s.parts] = *p.keyNow
+	}
+}
 
 // heading adds a section heading found on source line idx.
 func (p *parser) heading(idx int, label string, bracketed bool) {
 	if bracketed && looksLikeChord(label) {
 		p.s.unread = append(p.s.unread, unread{idx + 1, "[" + label + "]"})
 	}
+	p.newPart()
 	p.add(line{kind: sectionLine, text: label})
 }
 
@@ -431,6 +468,7 @@ func (p *parser) step() {
 		return
 	}
 	if trimmed == "" {
+		p.newPart()
 		p.add(line{kind: blankLine})
 		return
 	}
@@ -516,8 +554,13 @@ func (p *parser) setMeta(idx int, name, value string, from, to int) {
 			s.header = append(s.header, value)
 		}
 	case "key":
-		if s.keyText == "" {
+		switch k, _, ok := parseKey(value); {
+		case p.preamble && s.keyText == "":
 			s.keyText = value
+		case ok:
+			// A key named once the song is under way is a change of key.
+			p.keyNow = &k
+			p.newPart()
 		}
 		if value != "" {
 			s.src[idx].kind, s.src[idx].from, s.src[idx].to = srcKey, from, to
@@ -567,5 +610,6 @@ func (p *parser) directive(idx int, name, value string, from, to int) {
 
 func (p *parser) section(label string) {
 	p.preamble = false
+	p.newPart()
 	p.add(line{kind: sectionLine, text: label})
 }

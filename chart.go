@@ -45,8 +45,8 @@ func (r *renderer) gap() {
 // renderChart draws the song with its chords above the words. keyLine is the
 // header's description of the key, or empty to leave it out. Lines of the
 // song longer than width are broken to fit; a width of 0 leaves them whole.
-func renderChart(s *song, keyLine string, t transposer, st style, width int) string {
-	r := &renderer{t: t, st: st, width: width, blank: true}
+func renderChart(s *song, keyLine string, keys keyMap, st style, width int) string {
+	r := &renderer{t: keys.main, st: st, width: width, blank: true}
 	plain := func(s string) string { return s }
 	r.text(s.title, st.title)
 	for _, h := range s.header {
@@ -69,6 +69,7 @@ func renderChart(s *song, keyLine string, t transposer, st style, width int) str
 		case verbatimLine:
 			r.line(ln.text)
 		case lyricLine:
+			r.t = keys.at(ln.part)
 			r.lyric(ln.segs)
 		}
 	}

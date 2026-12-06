@@ -429,7 +429,7 @@ func TestBracketedChordsOnAChordRow(t *testing.T) {
 		"la la la la la   la",
 	))
 	s := parseSong([]byte(song))
-	got := string(rewrite(s, transposer{shift: 2, tonic: note{letter: 5}}, nil))
+	got := string(rewrite(s, keyMap{main: transposer{shift: 2, tonic: note{letter: 5}}}, nil))
 	check(t, got, lines("A  [e]  D [f#m][A]", "la la la la la la"))
 }
 
@@ -642,6 +642,111 @@ func TestAskingForTheSameKeyUnderItsOtherName(t *testing.T) {
 	check(t, string(got), "Key: Gb\n[Gb]La [B]la [Db]la [ebm]la [Bbm/Db]la\n")
 }
 
+const liftSong = `Lift Song
+Key: C
+
+Verse 1
+[C]Here we [G/B]go a[Am]gain to[F]night
+
+Chorus:
+[F]Sing it [G]out to the [C]crowd
+
+Last chorus:
+[Db]Here we [Ab/C]go a[Bbm]gain to[Gb]night
+[Gb]Sing it [Ab]out to the [Db]crowd
+
+[Gb]One more [Db]time
+`
+
+func TestLiftedChorusIsSpelledForItsOwnKey(t *testing.T) {
+	check(t, chart(t, liftSong, "-key", "E"), lines(
+		"Lift Song",
+		"Key: E (moved from C)",
+		"",
+		"[Verse 1]",
+		"E       B/D# C#m    A",
+		"Here we go a-gain tonight",
+		"",
+		"[Chorus]",
+		"A       B          E",
+		"Sing it out to the crowd",
+		"",
+		"[Last chorus]",
+		"F       C/E Dm     Bb",
+		"Here we go again tonight",
+		"Bb      C          F",
+		"Sing it out to the crowd",
+		"",
+		"Bb       F",
+		"One more time",
+	))
+	out := chart(t, liftSong, "-key", "Bb")
+	for _, want := range []string{
+		"Bb      F/A Gm     Eb\n",  // the verse, in Bb
+		"B       F#/A# G#m    E\n", // the last chorus, in B
+		"E       F#         B\n",
+		"E        B\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("chart in Bb lacks %q:\n%s", want, out)
+		}
+	}
+
+	// A saved file is spelled the same way.
+	saved := filepath.Join(t.TempDir(), "saved.txt")
+	if out, errOut, code := segue(t, liftSong, "-key", "Bb", "-save", saved); code != 0 {
+		t.Fatalf("failed: %s%s", out, errOut)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[B]Here we [F#/A#]go a[G#m]gain to[E]night\n[E]Sing it [F#]out to the [B]crowd\n\n[E]One more [B]time\n"; !strings.HasSuffix(string(got), want) {
+		t.Errorf("saved:\n%s", got)
+	}
+
+	// Where the new key has two names, it takes the one that suits the
+	// song's key: Gb after F, F# after E.
+	if out := chart(t, liftSong, "-key", "F"); !strings.Contains(out, "Gb      Db/F Ebm    B\n") {
+		t.Errorf("chart in F:\n%s", out)
+	}
+	wholeStep := "Key: C\n[C]La [F]la [G]la\n\n[D]La [G]la [A]la [Bm]la\n"
+	if out := chart(t, wholeStep, "-key", "E"); !strings.Contains(out, "F# B  C# D#m\n") {
+		t.Errorf("whole-step lift in E:\n%s", out)
+	}
+}
+
+func TestKeyChangeNamedInTheFile(t *testing.T) {
+	song := `{key: C}
+[C]La [F]la [G]la
+
+{key: A}
+[D]La [A]la
+[F#m]la
+`
+	// D and A alone could pass for borrowed chords in C; the file says A.
+	check(t, chart(t, song, "-key", "Eb"), lines(
+		"Key: Eb (moved from C)",
+		"",
+		"Eb Ab Bb",
+		"La la la",
+		"",
+		"F  C",
+		"La la",
+		"Am",
+		"la",
+	))
+	saved := filepath.Join(t.TempDir(), "saved.txt")
+	if out, errOut, code := segue(t, song, "-key", "Eb", "-save", saved); code != 0 {
+		t.Fatalf("failed: %s%s", out, errOut)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, string(got), "{key: Eb}\n[Eb]La [Ab]la [Bb]la\n\n{key: C}\n[F]La [C]la\n[Am]la\n")
+}
+
 func TestMajorAndMinorKeys(t *testing.T) {
 	minorSong := "{key: Am}\n[Am]La [Dm]la [E7]la\n"
 	// A bare key name follows the song: C for a minor song means C minor.
@@ -739,11 +844,11 @@ func TestSaveKeepsTheFileAsWritten(t *testing.T) {
 
 func TestSaveKeepsChordsOverTheirWords(t *testing.T) {
 	s := parseSong([]byte("G  C    D\nla la la la\n|G |C\n"))
-	got := string(rewrite(s, transposer{shift: 1, tonic: note{letter: 5, acc: -1}}, nil))
+	got := string(rewrite(s, keyMap{main: transposer{shift: 1, tonic: note{letter: 5, acc: -1}}}, nil))
 	check(t, got, lines("Ab Db   Eb", "la la la la", "|Ab |Db"))
 
 	s = parseSong([]byte("Ab Db   Eb\nla la la la\n"))
-	got = string(rewrite(s, transposer{shift: 11, tonic: note{letter: 4}}, nil))
+	got = string(rewrite(s, keyMap{main: transposer{shift: 11, tonic: note{letter: 4}}}, nil))
 	check(t, got, lines("G  C    D", "la la la la"))
 }
 

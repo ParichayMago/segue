@@ -73,3 +73,45 @@ func TestGuessKey(t *testing.T) {
 		t.Error("guessKey with no chords claimed to know the key")
 	}
 }
+
+func TestLocalKeys(t *testing.T) {
+	tests := []struct {
+		main  string
+		parts []string
+		want  []string
+	}{
+		// A last chorus lifted a half step, with short parts that follow it.
+		{"C", []string{"C G/B Am F", "F G C Am", "Db Ab/C Bbm Gb", "Gb Db", "Db", ""}, []string{"C", "C", "Db", "Db", "Db", "Db"}},
+		// A lift of a whole step, then back.
+		{"G", []string{"G D Em C", "A E F#m D", "D A", "G D Em C"}, []string{"G", "A", "A", "G"}},
+		// Borrowed chords are not a change of key.
+		{"C", []string{"C F G", "Bb F", "Ab Bb C", "C Bb Ab G", "F Bb C Dm"}, []string{"C", "C", "C", "C", "C"}},
+		{"G", []string{"Em B7", "Am D7", "C Cm G", "Eb F G", "F C G"}, []string{"G", "G", "G", "G", "G"}},
+		{"E", []string{"E7 A7 B7", "G A E", "D A E", "C#m A B"}, []string{"E", "E", "E", "E"}},
+		{"D", []string{"D A Bm G", "Bb C D", "F C G D"}, []string{"D", "D", "D"}},
+		// Nor is a chorus in the relative major of a minor song.
+		{"Am", []string{"Am F C G", "C G F C", "Dm E7"}, []string{"Am", "Am", "Am"}},
+		// One stray chord is not enough to go on.
+		{"C", []string{"C F G", "Eb", "C"}, []string{"C", "C", "C"}},
+	}
+	for _, tt := range tests {
+		main, _, _ := parseKey(tt.main)
+		var parts [][]chord
+		for _, names := range tt.parts {
+			var chords []chord
+			for _, name := range strings.Fields(names) {
+				c, ok := parseChord(name, false)
+				if !ok {
+					t.Fatalf("parseChord(%q) was rejected", name)
+				}
+				chords = append(chords, c)
+			}
+			parts = append(parts, chords)
+		}
+		for i, got := range localKeys(parts, nil, main) {
+			if got.String() != tt.want[i] {
+				t.Errorf("song in %s, part %q: key %s, want %s", tt.main, tt.parts[i], got, tt.want[i])
+			}
+		}
+	}
+}

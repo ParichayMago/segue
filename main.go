@@ -152,7 +152,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 	}
 
 	if opts.save != "" {
-		if err := os.WriteFile(opts.save, rewrite(s, p.t, p.newKey), 0o644); err != nil {
+		if err := os.WriteFile(opts.save, rewrite(s, p.keys, p.moved), 0o644); err != nil {
 			return fail(1, "%v", err)
 		}
 		fmt.Fprintf(stdout, "Saved %s%s\n", opts.save, p.summary)
@@ -167,7 +167,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 		// soon as the last column is filled.
 		width = max(width, minWidth) - 1
 	}
-	if _, err := io.WriteString(stdout, renderChart(s, p.keyLine, p.t, style{on: scr.styled}, width)); err != nil {
+	if _, err := io.WriteString(stdout, renderChart(s, p.keyLine, p.keys, style{on: scr.styled}, width)); err != nil {
 		return fail(1, "%v", err)
 	}
 	return 0
@@ -176,18 +176,28 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 // plan is what the options come to for one song: how far to move it, how to
 // name the result, and what to tell the user.
 type plan struct {
-	t        transposer
+	t        transposer // for the song's main key
+	keys     keyMap     // for each part of the song
 	from, to key
 	keyLine  string // key shown at the top of the chart
 	summary  string // tail of the "Saved FILE" message
 	notice   string // caveat for the user, if any
 }
 
-func (p plan) newKey(old key) key {
+// moved gives the key that a key in the song ends up as: the main key
+// becomes the one asked for, and any other moves the same distance and takes
+// its usual name. F#/Gb major and D#/Eb minor have two, and take whichever
+// suits the main key.
+func (p plan) moved(old key) key {
 	if old == p.from {
 		return p.to
 	}
-	return keyAt(old.tonic.pitch()+p.t.shift, old.minor)
+	pitch := old.tonic.pitch() + p.t.shift
+	k := keyAt(pitch, old.minor)
+	if k.String() == "F#" || k.String() == "Ebm" {
+		k.tonic = spell(pitch, p.to.tonic)
+	}
+	return k
 }
 
 func makePlan(s *song, opts options) (plan, error) {
@@ -236,6 +246,14 @@ func makePlan(s *song, opts options) (plan, error) {
 	// Asking for the key the song is already in, under its other name (Gb
 	// for a song in F#), renames the chords without moving them.
 	p.t = transposer{shift: shift, tonic: p.to.tonic, respell: p.to != p.from}
+	p.keys = keyMap{main: p.t}
+	if source != unknown && !p.t.idle() {
+		for _, local := range localKeys(s.partChords(), s.keyChanges, p.from) {
+			t := p.t
+			t.tonic = p.moved(local).tonic
+			p.keys.parts = append(p.keys.parts, t)
+		}
+	}
 
 	switch {
 	case shift != 0 && source != unknown:

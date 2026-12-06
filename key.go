@@ -138,6 +138,54 @@ func keyFit(chords []chord, tonic int, minor bool) float64 {
 	return score
 }
 
+// fit is the share of the chords that are a key's own.
+func fit(chords []chord, k key) float64 {
+	n := 0
+	for _, c := range chords {
+		if belongs(mod12(c.root.pitch()-k.tonic.pitch()), c.flavour(), k.minor) {
+			n++
+		}
+	}
+	return float64(n) / float64(len(chords))
+}
+
+// localKeys works out which key each part of a song is in, given the chords
+// of each part and the song's main key. Most songs stay in one key, and a
+// part is only taken to have left it on good evidence: fewer than half its
+// chords belong to the main key, while nearly all belong to some other. That
+// catches a chorus lifted a half step without mistaking a bridge that borrows
+// a chord or two for a change of key. Once the song has moved, a part stays
+// in the new key for as long as its chords suit that key better than the main
+// one. declared holds keys the file names itself; from such a part on, the
+// file is taken at its word.
+func localKeys(parts [][]chord, declared map[int]key, main key) []key {
+	out := make([]key, len(parts))
+	now, told := main, false
+	for i, chords := range parts {
+		if k, ok := declared[i]; ok {
+			now, told = k, true
+		}
+		switch {
+		case told, len(chords) == 0:
+		case now != main && fit(chords, now) >= 0.75 && fit(chords, now) > fit(chords, main):
+		case fit(chords, main) >= 0.5:
+			now = main
+		default:
+			now = main
+			roots := map[int]bool{}
+			for _, c := range chords {
+				roots[c.root.pitch()] = true
+			}
+			own, _ := guessKey(chords)
+			if len(roots) >= 2 && own.tonic.pitch() != main.tonic.pitch() && fit(chords, own) >= 0.75 {
+				now = own
+			}
+		}
+		out[i] = now
+	}
+	return out
+}
+
 // belongs reports whether a chord on the given degree (semitones above the
 // tonic) is one of the key's own chords.
 func belongs(degree int, f flavour, minor bool) bool {

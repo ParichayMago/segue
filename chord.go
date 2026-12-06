@@ -213,6 +213,21 @@ func (t transposer) chord(c chord) chord {
 	return out
 }
 
+// keyMap gives the transposer for each part of a song. Parts in the song's
+// main key share one; a part in a key of its own has chords spelled for that
+// key.
+type keyMap struct {
+	main  transposer
+	parts []transposer
+}
+
+func (m keyMap) at(part int) transposer {
+	if part < len(m.parts) {
+		return m.parts[part]
+	}
+	return m.main
+}
+
 // mark is something written above the lyrics: usually one chord, sometimes
 // several ("G D"), a bracketed one ("(G)"), or a non-chord note such as "x2".
 type mark struct {

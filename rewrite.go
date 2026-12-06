@@ -8,14 +8,14 @@ import (
 // rewrite returns the song file as it was written, with only the chords and
 // the declared key changed. newKey maps a key named in the file to its
 // replacement.
-func rewrite(s *song, t transposer, newKey func(key) key) []byte {
+func rewrite(s *song, keys keyMap, newKey func(key) key) []byte {
 	var out strings.Builder
 	if s.bom {
 		out.WriteString("\ufeff")
 	}
 	for _, ln := range s.src {
 		text := ln.raw
-		if !t.idle() {
+		if t := keys.at(ln.part); !t.idle() {
 			switch ln.kind {
 			case srcInline:
 				text = bracketRE.ReplaceAllStringFunc(ln.raw, func(b string) string {
