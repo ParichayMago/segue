@@ -4,16 +4,19 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // segue runs the program on a song given as text and returns what it prints.
 func segue(t *testing.T, song string, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code = run(append([]string{"-"}, args...), strings.NewReader(song), &out, &errOut, style{})
+	code = run(append([]string{"-"}, args...), strings.NewReader(song), &out, &errOut, screen{})
 	return out.String(), errOut.String(), code
 }
 
@@ -430,6 +433,162 @@ func TestBracketedChordsOnAChordRow(t *testing.T) {
 	check(t, got, lines("A  [e]  D [f#m][A]", "la la la la la la"))
 }
 
+func TestLongLinesBreakToFitTheWindow(t *testing.T) {
+	want := lines(
+		"G                            D",
+		"I've been thinking about the way that things have started",
+		"       C                      G",
+		"    to change since you went away",
+	)
+	inBrackets := "[G]I've been thinking about the [D]way that things have started to [C]change since you went a[G]way\n"
+	above := lines(
+		"G                            D                               C                      G",
+		"I've been thinking about the way that things have started to change since you went away",
+	)
+	check(t, chart(t, inBrackets, "-width", "60"), want)
+	check(t, chart(t, above, "-width", "60"), want)
+
+	// Left to itself, segue fits the terminal window it is writing to.
+	var out, errOut bytes.Buffer
+	if code := run([]string{"-"}, strings.NewReader(inBrackets), &out, &errOut, screen{width: 60}); code != 0 {
+		t.Fatalf("failed: %s", errOut.String())
+	}
+	check(t, out.String(), want)
+
+	// Moved to another key, the line breaks in the same place.
+	check(t, chart(t, inBrackets, "-width", "60", "-from", "G", "-key", "Ab"), lines(
+		"Key: Ab (moved from G)",
+		"",
+		"Ab                           Eb",
+		"I've been thinking about the way that things have started",
+		"       Db                     Ab",
+		"    to change since you went away",
+	))
+
+	// With no window and no -width, lines are left whole.
+	check(t, chart(t, above), above)
+}
+
+func TestBreakingOtherKindsOfLine(t *testing.T) {
+	tests := []struct {
+		name  string
+		width string
+		song  string
+		want  string
+	}{
+		{
+			"words without chords", "30",
+			"[G]La\nAnd every night I walk the long road home without a light\n",
+			lines(
+				"G",
+				"La",
+				"And every night I walk the",
+				"    long road home without a",
+				"    light",
+			),
+		},
+		{
+			"a part with no chords of its own", "30",
+			"[G]And every night I walk the long road [D]home\n",
+			lines(
+				"G",
+				"And every night I walk the",
+				"              D",
+				"    long road home",
+			),
+		},
+		{
+			"chords after the last word", "24",
+			"[G]aaaa bbbb cccc dddd [D] [D7]\n",
+			lines(
+				"G                   D",
+				"aaaa bbbb cccc dddd",
+				"    D7",
+			),
+		},
+		{
+			"a row of chords", "24",
+			"G  D/F#  Em7  C  G  D/F#  Em7  C  (let ring)\n",
+			lines(
+				"G  D/F#  Em7  C  G",
+				"    D/F#  Em7  C",
+				"    (let ring)",
+			),
+		},
+		{
+			"a row of bars breaks at a bar line", "30",
+			"| G   | D/F# | Em7  | C   | G   | D/F# |\n",
+			lines(
+				"| G   | D/F# | Em7  | C   | G",
+				"    | D/F# |",
+			),
+		},
+		{
+			"a word too long for the window is left whole", "24",
+			"[G]Supercalifragilisticexpialidocious [D]is a word\n",
+			lines(
+				"G",
+				"Supercalifragilisticexpialidocious",
+				"    D",
+				"    is a word",
+			),
+		},
+		{
+			"a lyric stretched for a wide chord stays in one piece", "20",
+			"aaaa bbbb cccc A[G#m7]ma[D#m7]zing grace\n",
+			lines(
+				"aaaa bbbb cccc",
+				"     G#m7 D#m7",
+				"    Ama---zing",
+				"    grace",
+			),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			check(t, chart(t, tt.song, "-width", tt.width), tt.want)
+		})
+	}
+
+	if _, errOut, code := segue(t, bracketSong, "-width", "-3"); code == 0 || !strings.Contains(errOut, "-width") {
+		t.Errorf("-width -3: code %d, %q", code, errOut)
+	}
+}
+
+// Whatever the width, breaking lines must neither lose nor add anything, and
+// must keep within the window when the song has no word wider than it.
+func TestBreakingKeepsEverything(t *testing.T) {
+	files, err := filepath.Glob("examples/*.txt")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no example songs found: %v", err)
+	}
+	words := func(chart string) []string {
+		w := strings.Fields(chart)
+		sort.Strings(w)
+		return w
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"G", "Eb", "F#"} {
+			whole := chart(t, string(data), "-from", "G", "-key", key)
+			for width := 20; width <= 80; width++ {
+				broken := chart(t, string(data), "-from", "G", "-key", key, "-width", strconv.Itoa(width))
+				if !slices.Equal(words(broken), words(whole)) {
+					t.Fatalf("%s in %s at width %d lost or gained something:\n%s", file, key, width, broken)
+				}
+				for _, ln := range strings.Split(broken, "\n") {
+					if n := utf8.RuneCountInString(ln); n >= width {
+						t.Fatalf("%s in %s at width %d has a line of %d letters: %q", file, key, width, n, ln)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestMajorAndMinorKeys(t *testing.T) {
 	minorSong := "{key: Am}\n[Am]La [Dm]la [E7]la\n"
 	// A bare key name follows the song: C for a minor song means C minor.
@@ -471,17 +630,17 @@ func TestBadInvocations(t *testing.T) {
 	}
 
 	var out, errOut2 bytes.Buffer
-	if code := run(nil, strings.NewReader(""), &out, &errOut2, style{}); code != 2 || !strings.Contains(errOut2.String(), "segue SONG") {
+	if code := run(nil, strings.NewReader(""), &out, &errOut2, screen{}); code != 2 || !strings.Contains(errOut2.String(), "segue SONG") {
 		t.Errorf("no arguments: code %d, %q", code, errOut2.String())
 	}
-	if code := run([]string{"no-such-song.txt"}, strings.NewReader(""), &out, &errOut2, style{}); code != 1 {
+	if code := run([]string{"no-such-song.txt"}, strings.NewReader(""), &out, &errOut2, screen{}); code != 1 {
 		t.Errorf("missing file: code %d", code)
 	}
 }
 
 func TestTerminalStyling(t *testing.T) {
 	var out, errOut bytes.Buffer
-	run([]string{"-"}, strings.NewReader(bracketSong), &out, &errOut, style{on: true})
+	run([]string{"-"}, strings.NewReader(bracketSong), &out, &errOut, screen{styled: true})
 	got := out.String()
 	for _, want := range []string{"\x1b[1;4mAmazing Grace\x1b[0m", " \x1b[1mG\x1b[0m      \x1b[1mG7\x1b[0m", "\x1b[1m[Verse 1]\x1b[0m"} {
 		if !strings.Contains(got, want) {
@@ -500,7 +659,7 @@ func TestSaveKeepsTheFileAsWritten(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	// Options may come after the file name.
-	if code := run([]string{src, "-key", "E", "-save", dst}, nil, &out, &errOut, style{}); code != 0 {
+	if code := run([]string{src, "-key", "E", "-save", dst}, nil, &out, &errOut, screen{}); code != 0 {
 		t.Fatalf("failed: %s", errOut.String())
 	}
 	if want := "Saved " + dst + " in E (moved from G)\n"; out.String() != want {
@@ -517,7 +676,7 @@ func TestSaveKeepsTheFileAsWritten(t *testing.T) {
 
 	// Without a change of key the file is copied byte for byte.
 	out.Reset()
-	if code := run([]string{src, "-save", dst}, nil, &out, &errOut, style{}); code != 0 {
+	if code := run([]string{src, "-save", dst}, nil, &out, &errOut, screen{}); code != 0 {
 		t.Fatalf("failed: %s", errOut.String())
 	}
 	if got, _ := os.ReadFile(dst); string(got) != song {
@@ -555,14 +714,14 @@ func TestSavedSongMatchesChart(t *testing.T) {
 		for up := 1; up < 12; up++ {
 			saved := filepath.Join(t.TempDir(), "saved.txt")
 			var shown, discard, errOut bytes.Buffer
-			if code := run([]string{file, "-up", strconv.Itoa(up)}, nil, &shown, &errOut, style{}); code != 0 {
+			if code := run([]string{file, "-up", strconv.Itoa(up)}, nil, &shown, &errOut, screen{}); code != 0 {
 				t.Fatalf("%s up %d: %s", file, up, errOut.String())
 			}
-			if code := run([]string{file, "-up", strconv.Itoa(up), "-save", saved}, nil, &discard, &errOut, style{}); code != 0 {
+			if code := run([]string{file, "-up", strconv.Itoa(up), "-save", saved}, nil, &discard, &errOut, screen{}); code != 0 {
 				t.Fatalf("%s up %d: %s", file, up, errOut.String())
 			}
 			var reread bytes.Buffer
-			if code := run([]string{saved}, nil, &reread, &errOut, style{}); code != 0 {
+			if code := run([]string{saved}, nil, &reread, &errOut, screen{}); code != 0 {
 				t.Fatalf("%s up %d: %s", file, up, errOut.String())
 			}
 			if body(reread.String()) != body(shown.String()) {

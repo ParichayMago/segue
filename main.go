@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"runtime"
+
+	"golang.org/x/term"
 )
 
 const usage = `segue shows a song file as a chord chart and moves it to other keys.
@@ -25,6 +27,8 @@ Options:
                say and the guess made from its chords is wrong
   -save FILE   instead of showing the chart, save the song to FILE in the
                new key, laid out the way the original is
+  -width N     break long lines to fit a window N letters wide; left out,
+               the width of the terminal window is used
 
 A song file is plain text: lyrics with chords either in square brackets
 inside the line ("A[G]mazing [C]grace") or on a line of their own above
@@ -32,33 +36,43 @@ the words. SONG can be - to read the song from standard input.
 `
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, style{on: isTerminal(os.Stdout)}))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, lookAt(os.Stdout)))
 }
 
-// isTerminal reports whether f is a terminal that will show bold and
-// underline rather than print the control codes.
-func isTerminal(f *os.File) bool {
-	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
-		return false
+// screen describes where the chart is going.
+type screen struct {
+	styled bool // bold and underline will show, rather than print as codes
+	width  int  // letters across the window; 0 when not a terminal
+}
+
+func lookAt(f *os.File) screen {
+	fd := int(f.Fd())
+	if !term.IsTerminal(fd) {
+		return screen{}
 	}
-	info, err := f.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return false
+	var scr screen
+	if w, _, err := term.GetSize(fd); err == nil {
+		scr.width = w
 	}
+	scr.styled = os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
 	if runtime.GOOS == "windows" {
 		// The old Windows console prints the codes as text; Windows Terminal
 		// and the Unix-style shells understand them.
-		return os.Getenv("WT_SESSION") != "" || os.Getenv("TERM") != ""
+		scr.styled = scr.styled && (os.Getenv("WT_SESSION") != "" || os.Getenv("TERM") != "")
 	}
-	return true
+	return scr
 }
+
+// minWidth is the narrowest window lines are broken to fit. Below it there
+// is no room for a chord and a word side by side.
+const minWidth = 20
 
 type options struct {
 	key, from, save string
-	up, down        int
+	up, down, width int
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer, st style) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) int {
 	fail := func(code int, format string, a ...any) int {
 		fmt.Fprintf(stderr, "segue: "+format+"\n", a...)
 		return code
@@ -72,6 +86,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, st style) int
 	fs.StringVar(&opts.save, "save", "", "")
 	fs.IntVar(&opts.up, "up", 0, "")
 	fs.IntVar(&opts.down, "down", 0, "")
+	fs.IntVar(&opts.width, "width", 0, "")
 
 	// The flag package stops at the first file name; keep going so options
 	// can follow the song, as in "segue song.txt -key D".
@@ -98,6 +113,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, st style) int
 		return fail(2, "give one song file at a time (got %d: %q)", len(files), files)
 	case opts.key != "" && (opts.up != 0 || opts.down != 0):
 		return fail(2, "use either -key or -up/-down, not both")
+	case opts.width < 0:
+		return fail(2, "-width %d: the width has to be a number of letters, such as 60", opts.width)
 	}
 
 	var data []byte
@@ -141,7 +158,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, st style) int
 		fmt.Fprintf(stdout, "Saved %s%s\n", opts.save, p.summary)
 		return 0
 	}
-	if _, err := io.WriteString(stdout, renderChart(s, p.keyLine, p.t, st)); err != nil {
+	width := scr.width
+	if opts.width > 0 {
+		width = opts.width
+	}
+	if width > 0 {
+		// Stop one short of the edge: some terminals start a new line as
+		// soon as the last column is filled.
+		width = max(width, minWidth) - 1
+	}
+	if _, err := io.WriteString(stdout, renderChart(s, p.keyLine, p.t, style{on: scr.styled}, width)); err != nil {
 		return fail(1, "%v", err)
 	}
 	return 0

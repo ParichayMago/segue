@@ -37,7 +37,19 @@ segue SONG -key Eb -save NEW   write the song file itself in the new key
   move the chords the same distance whatever the key is.
 - Anything in square brackets that segue can't read as a chord is listed with
   its line number and left as written.
-- Long song? `segue song.txt | less` scrolls it.
+- A line too long for the terminal window is broken at a gap between words,
+  with every chord kept over its word and the rest of the line indented:
+
+  ```
+  G                            D
+  I've been thinking about the way that things have started
+         C                      G
+      to change since you went away
+  ```
+
+  segue reads the window's width itself; `-width 60` sets it by hand.
+- Long song? `segue song.txt -width 60 | less` scrolls it. Give the width
+  there, because segue can't see the window through `less`.
 - Chords are bold in a terminal. Set `NO_COLOR=1` to switch that off.
 
 ## Song files
@@ -71,8 +83,9 @@ Also understood:
 
 ## Building
 
-Needs [Go](https://go.dev/dl/) 1.22 or newer. There are no other dependencies,
-and the result is a single file you can copy to another machine.
+Needs [Go](https://go.dev/dl/) 1.26 or newer. The first build downloads one
+small library, used to read the width of the terminal window. The result is a
+single file you can copy to another machine.
 
 ```
 go build            # for this machine: ./segue
