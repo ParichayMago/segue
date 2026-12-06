@@ -59,6 +59,8 @@ Also understood:
 - Headings such as `Verse 1`, `Chorus:` or `[Bridge]`, and chords after a
   heading, as in `Intro: G  C  D`.
 - Lines of chords with no words, bar lines included: `| G | C | D |`.
+- Notes on a line of chords, such as `G  D  Em  C  (let ring)` or
+  `G  D  Em  x2`.
 - Slash chords (`D/F#`) and the usual extensions (`Am7`, `Gsus4`, `Cmaj7#11`).
 - ChordPro directives such as `{title: ...}`, `{key: G}`, `{comment: ...}` and
   `{start_of_chorus}`.

@@ -120,7 +120,8 @@ type token struct {
 func isBar(r rune) bool { return r == '|' || r == ':' }
 
 // tokenize splits a row of chords on spaces. Bar lines form tokens of their
-// own, so "|G" is a bar line followed by G.
+// own, so "|G" is a bar line followed by G, and a note in brackets such as
+// "(let ring)" is kept whole.
 func tokenize(s string) []token {
 	var toks []token
 	runes := []rune(s)
@@ -130,6 +131,14 @@ func tokenize(s string) []token {
 			continue
 		}
 		j, bar := i, isBar(runes[i])
+		if runes[i] == '(' {
+			for k := i + 1; k < len(runes); k++ {
+				if runes[k] == ')' {
+					j = k
+					break
+				}
+			}
+		}
 		for j < len(runes) && !unicode.IsSpace(runes[j]) && isBar(runes[j]) == bar {
 			j++
 		}
@@ -140,21 +149,27 @@ func tokenize(s string) []token {
 	return toks
 }
 
-// chordLine reports whether s is a row of chords: at least one chord, and
-// nothing else but bar lines, repeat counts and the like.
+// chordLine reports whether s is a row of chords. Besides chords a row may
+// hold bar lines, repeat counts and notes in brackets ("(let ring)"). Loose
+// words are taken for notes too ("G D Em hold"), but only after the first
+// chord and only while the chords outnumber them, so that a lyric such as
+// "Am I a fool" or a line like "Tuning: D A D G A D" is left alone.
 func chordLine(s string) ([]token, bool) {
 	toks := tokenize(s)
-	found := false
+	chords, words := 0, 0
 	for _, t := range toks {
 		switch {
 		case t.mark.chords > 0:
-			found = true
+			chords++
 		case isBar([]rune(t.text)[0]), fillerRE.MatchString(t.text):
-		default:
+		case strings.HasPrefix(t.text, "(") && strings.HasSuffix(t.text, ")"):
+		case chords == 0:
 			return nil, false
+		default:
+			words++
 		}
 	}
-	return toks, found
+	return toks, chords > words && (words == 0 || chords >= 2)
 }
 
 // inlineSegs splits lyrics with [chords] in them. Brackets that hold neither

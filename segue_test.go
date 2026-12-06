@@ -242,6 +242,80 @@ func TestLyricsThatLookLikeChordsOrHeadings(t *testing.T) {
 	))
 }
 
+func TestNotesOnChordRows(t *testing.T) {
+	song := lines(
+		"Ring Song",
+		"Key: G",
+		"",
+		"G  D/F#  Em7  C  (let ring)",
+		"G  D/F#  Em7  C  (x2)",
+		"(softly) G  D  hold",
+		"",
+		"G        D/F#       Em7    C (hold)",
+		"Sing the words over these chords",
+		"",
+		"Ending: G  D/F#  Em7  Cmaj7 (slow down)  G",
+	)
+	check(t, chart(t, song, "-key", "A"), lines(
+		"Ring Song",
+		"Key: A (moved from G)",
+		"",
+		"A  E/G#  F#m7  D  (let ring)",
+		"A  E/G#  F#m7  D  (x2)",
+		"(softly)  A  E  hold",
+		"",
+		"A        E/G#       F#m7   D (hold)",
+		"Sing the words over these chords",
+		"",
+		"[Ending]",
+		"A  E/G#  F#m7  Dmaj7  (slow down)  A",
+	))
+
+	saved := filepath.Join(t.TempDir(), "saved.txt")
+	if out, errOut, code := segue(t, song, "-key", "A", "-save", saved); code != 0 {
+		t.Fatalf("failed: %s%s", out, errOut)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, string(got), lines(
+		"Ring Song",
+		"Key: A",
+		"",
+		"A  E/G#  F#m7 D  (let ring)",
+		"A  E/G#  F#m7 D  (x2)",
+		"(softly) A  E  hold",
+		"",
+		"A        E/G#       F#m7   D (hold)",
+		"Sing the words over these chords",
+		"",
+		"Ending: A  E/G#  F#m7 Dmaj7 (slow down)  A",
+	))
+}
+
+func TestWhatCountsAsAChordRow(t *testing.T) {
+	rows := []string{
+		"G", "G  C  D", "| G | C | D |", "||: Am . . . | C . . . :||", "G D Em C x2", "G - D - Em",
+		"G D/F# Em7 C (let ring)", "(softly) G D", "G (2 bars) D (2 bars)", "G D Em hold", "G D Em C x 2",
+		"(G D) Em", "N.C. G",
+	}
+	for _, row := range rows {
+		if _, ok := chordLine(row); !ok {
+			t.Errorf("%q was not read as a row of chords", row)
+		}
+	}
+	words := []string{
+		"", "Am I a fool", "A day in the life", "Tuning: D A D G A D", "Capo 2, key of G", "G hold",
+		"(repeat chorus)", "Dad and Ed", "A B C easy as one two three", "x2", "| |",
+	}
+	for _, text := range words {
+		if _, ok := chordLine(text); ok {
+			t.Errorf("%q was read as a row of chords", text)
+		}
+	}
+}
+
 func TestMajorAndMinorKeys(t *testing.T) {
 	minorSong := "{key: Am}\n[Am]La [Dm]la [E7]la\n"
 	// A bare key name follows the song: C for a minor song means C minor.
