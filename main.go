@@ -1,0 +1,218 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+)
+
+const usage = `segue shows a song file as a chord chart and moves it to other keys.
+
+  segue SONG                     show the chart
+  segue SONG -key Eb             show it in the key of E flat
+  segue SONG -up 2               show it 2 semitones higher
+  segue SONG -down 3             show it 3 semitones lower
+  segue SONG -key Eb -save NEW   write the song file itself in the new key
+
+Options:
+  -key KEY     the key to move the song to, such as G, Eb or F#m
+  -up N        move the song up N semitones
+  -down N      move the song down N semitones
+  -from KEY    the key the song is written in, for when the file doesn't
+               say and the guess made from its chords is wrong
+  -save FILE   instead of showing the chart, save the song to FILE in the
+               new key, laid out the way the original is
+
+A song file is plain text: lyrics with chords either in square brackets
+inside the line ("A[G]mazing [C]grace") or on a line of their own above
+the words. SONG can be - to read the song from standard input.
+`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, style{on: isTerminal(os.Stdout)}))
+}
+
+// isTerminal reports whether f is a terminal that will show bold and
+// underline rather than print the control codes.
+func isTerminal(f *os.File) bool {
+	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		// The old Windows console prints the codes as text; Windows Terminal
+		// and the Unix-style shells understand them.
+		return os.Getenv("WT_SESSION") != "" || os.Getenv("TERM") != ""
+	}
+	return true
+}
+
+type options struct {
+	key, from, save string
+	up, down        int
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, st style) int {
+	fail := func(code int, format string, a ...any) int {
+		fmt.Fprintf(stderr, "segue: "+format+"\n", a...)
+		return code
+	}
+
+	var opts options
+	fs := flag.NewFlagSet("segue", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&opts.key, "key", "", "")
+	fs.StringVar(&opts.from, "from", "", "")
+	fs.StringVar(&opts.save, "save", "", "")
+	fs.IntVar(&opts.up, "up", 0, "")
+	fs.IntVar(&opts.down, "down", 0, "")
+
+	// The flag package stops at the first file name; keep going so options
+	// can follow the song, as in "segue song.txt -key D".
+	var files []string
+	for rest := args; ; {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fmt.Fprint(stdout, usage)
+				return 0
+			}
+			return fail(2, "%v\nRun \"segue -h\" for help.", err)
+		}
+		if rest = fs.Args(); len(rest) == 0 {
+			break
+		}
+		files = append(files, rest[0])
+		rest = rest[1:]
+	}
+	switch {
+	case len(files) == 0:
+		fmt.Fprint(stderr, usage)
+		return 2
+	case len(files) > 1:
+		return fail(2, "give one song file at a time (got %d: %q)", len(files), files)
+	case opts.key != "" && (opts.up != 0 || opts.down != 0):
+		return fail(2, "use either -key or -up/-down, not both")
+	}
+
+	var data []byte
+	var err error
+	if files[0] == "-" {
+		data, err = io.ReadAll(stdin)
+	} else {
+		data, err = os.ReadFile(files[0])
+	}
+	if err != nil {
+		return fail(1, "%v", err)
+	}
+
+	s := parseSong(data)
+	p, err := makePlan(s, opts)
+	if err != nil {
+		return fail(1, "%v", err)
+	}
+	if p.notice != "" {
+		fmt.Fprintf(stderr, "segue: %s\n", p.notice)
+	}
+
+	if opts.save != "" {
+		if err := os.WriteFile(opts.save, rewrite(s, p.t, p.newKey), 0o644); err != nil {
+			return fail(1, "%v", err)
+		}
+		fmt.Fprintf(stdout, "Saved %s%s\n", opts.save, p.summary)
+		return 0
+	}
+	if _, err := io.WriteString(stdout, renderChart(s, p.keyLine, p.t, st)); err != nil {
+		return fail(1, "%v", err)
+	}
+	return 0
+}
+
+// plan is what the options come to for one song: how far to move it, how to
+// name the result, and what to tell the user.
+type plan struct {
+	t        transposer
+	from, to key
+	keyLine  string // key shown at the top of the chart
+	summary  string // tail of the "Saved FILE" message
+	notice   string // caveat for the user, if any
+}
+
+func (p plan) newKey(old key) key {
+	if old == p.from {
+		return p.to
+	}
+	return keyAt(old.tonic.pitch()+p.t.shift, old.minor)
+}
+
+func makePlan(s *song, opts options) (plan, error) {
+	var p plan
+	const (
+		unknown = iota
+		guessed
+		stated
+	)
+	source := unknown
+	if opts.from != "" {
+		k, _, ok := parseKey(opts.from)
+		if !ok {
+			return p, fmt.Errorf("-from %q isn't a key; try something like G, Eb or F#m", opts.from)
+		}
+		p.from, source = k, stated
+	} else if k, _, ok := parseKey(s.keyText); ok && s.keyText != "" {
+		p.from, source = k, stated
+	} else if k, ok := guessKey(s.chords()); ok {
+		p.from, source = k, guessed
+	}
+	p.to = p.from
+
+	shift := mod12(opts.up - opts.down)
+	if opts.key != "" {
+		target, modeGiven, ok := parseKey(opts.key)
+		if !ok {
+			return p, fmt.Errorf("-key %q isn't a key; try something like G, Eb or F#m", opts.key)
+		}
+		if source == unknown {
+			return p, errors.New("there are no chords in this song to move to another key")
+		}
+		if target.minor != p.from.minor {
+			if modeGiven {
+				same := key{target.tonic, p.from.minor}
+				return p, fmt.Errorf("the song is in %s, but %s is a %s key. Use -key %s to keep it %s, or -up/-down to move it by semitones",
+					p.from.describe(), target, modeName(target.minor), same, modeName(same.minor))
+			}
+			target.minor = p.from.minor
+		}
+		p.to = target
+		shift = mod12(target.tonic.pitch() - p.from.tonic.pitch())
+	} else if shift != 0 && source != unknown {
+		p.to = keyAt(p.from.tonic.pitch()+shift, p.from.minor)
+	}
+	p.t = transposer{shift: shift, tonic: p.to.tonic}
+
+	switch {
+	case shift != 0 && source != unknown:
+		p.keyLine = fmt.Sprintf("Key: %s (moved from %s)", p.to, p.from)
+		p.summary = fmt.Sprintf(" in %s (moved from %s)", p.to, p.from)
+	case source == stated || opts.key != "":
+		p.keyLine = "Key: " + p.to.String()
+	case s.keyText != "":
+		p.keyLine = "Key: " + s.keyText
+	}
+	if source == guessed && (shift != 0 || opts.key != "") {
+		p.notice = fmt.Sprintf("the file doesn't say what key the song is in; going by its chords, it's %s. If that's wrong, add -from KEY.", p.from)
+	}
+	return p, nil
+}
+
+func modeName(minor bool) string {
+	if minor {
+		return "minor"
+	}
+	return "major"
+}

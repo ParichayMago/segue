@@ -1,0 +1,385 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// segue runs the program on a song given as text and returns what it prints.
+func segue(t *testing.T, song string, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code = run(append([]string{"-"}, args...), strings.NewReader(song), &out, &errOut, style{})
+	return out.String(), errOut.String(), code
+}
+
+func chart(t *testing.T, song string, args ...string) string {
+	t.Helper()
+	out, errOut, code := segue(t, song, args...)
+	if code != 0 {
+		t.Fatalf("segue %v failed (%d): %s", args, code, errOut)
+	}
+	return out
+}
+
+func lines(s ...string) string { return strings.Join(s, "\n") + "\n" }
+
+func check(t *testing.T, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+const bracketSong = `Amazing Grace
+John Newton
+Key: G
+
+Verse 1
+A[G]mazing [G7]grace, how [C]sweet the [G]sound
+That saved a wretch like [D]me [D7]
+
+Outro
+[C] [G/B] [Am7] [G]
+`
+
+func TestChartFromBracketChords(t *testing.T) {
+	check(t, chart(t, bracketSong), lines(
+		"Amazing Grace",
+		"John Newton",
+		"Key: G",
+		"",
+		"[Verse 1]",
+		" G      G7         C         G",
+		"Amazing grace, how sweet the sound",
+		"                         D  D7",
+		"That saved a wretch like me",
+		"",
+		"[Outro]",
+		"C  G/B  Am7  G",
+	))
+}
+
+func TestChartInNewKey(t *testing.T) {
+	want := lines(
+		"Amazing Grace",
+		"John Newton",
+		"Key: Eb (moved from G)",
+		"",
+		"[Verse 1]",
+		" Eb     Eb7        Ab        Eb",
+		"Amazing grace, how sweet the sound",
+		"                         Bb Bb7",
+		"That saved a wretch like me",
+		"",
+		"[Outro]",
+		"Ab  Eb/G  Fm7  Eb",
+	)
+	check(t, chart(t, bracketSong, "-key", "Eb"), want)
+	check(t, chart(t, bracketSong, "-up", "8"), want)
+	check(t, chart(t, bracketSong, "-down", "4"), want)
+}
+
+const stackedSong = `Scarborough Fair
+
+Intro: Am  G  Am
+
+Verse 1:
+Am          G           Am
+Are you going to Scarborough Fair?
+C       Am    C   D        Am
+Parsley, sage, rosemary and thyme
+
+| Am  | G   | Am  |
+`
+
+func TestChartFromChordsAboveWords(t *testing.T) {
+	check(t, chart(t, stackedSong), lines(
+		"Scarborough Fair",
+		"",
+		"[Intro]",
+		"Am  G  Am",
+		"",
+		"[Verse 1]",
+		"Am          G           Am",
+		"Are you going to Scarborough Fair?",
+		"C       Am    C   D        Am",
+		"Parsley, sage, rosemary and thyme",
+		"",
+		"| Am  | G   | Am  |",
+	))
+}
+
+func TestKeyIsGuessedWhenFileDoesNotSay(t *testing.T) {
+	out, errOut, code := segue(t, stackedSong, "-key", "F#m")
+	if code != 0 {
+		t.Fatalf("failed: %s", errOut)
+	}
+	if !strings.Contains(errOut, "it's Am") || !strings.Contains(errOut, "-from") {
+		t.Errorf("expected a note that the key was guessed as Am, got %q", errOut)
+	}
+	check(t, out, lines(
+		"Scarborough Fair",
+		"Key: F#m (moved from Am)",
+		"",
+		"[Intro]",
+		"F#m  E  F#m",
+		"",
+		"[Verse 1]",
+		"F#m         E           F#m",
+		"Are you going to Scarborough Fair?",
+		"A       F#m   A   B        F#m",
+		"Parsley, sage, rosemary and thyme",
+		"",
+		"| F#m | E   | F#m |",
+	))
+
+	// Told the song is in C, the same request is a different move, and there
+	// is nothing to warn about.
+	out, errOut, _ = segue(t, stackedSong, "-from", "C", "-key", "D")
+	if errOut != "" {
+		t.Errorf("unexpected note: %q", errOut)
+	}
+	if !strings.Contains(out, "Key: D (moved from C)") || !strings.Contains(out, "Bm          A           Bm") {
+		t.Errorf("-from C -key D gave:\n%s", out)
+	}
+}
+
+func TestNoKeyShownWhenUnknownAndUnmoved(t *testing.T) {
+	out, errOut, _ := segue(t, stackedSong)
+	if strings.Contains(out, "Key:") || errOut != "" {
+		t.Errorf("a guessed key leaked into a plain chart:\n%s%s", out, errOut)
+	}
+}
+
+func TestWideChordsStretchTheLyric(t *testing.T) {
+	song := "A[G]ma[D]zing [C]grace [G][D]\nG C\nHi there\n"
+	check(t, chart(t, song, "-from", "G", "-key", "Ab"), lines(
+		"Key: Ab (moved from G)",
+		"",
+		" Ab Eb   Db    Ab Eb",
+		"Ama-zing grace",
+		"Ab Db",
+		"Hi  there",
+	))
+}
+
+func TestChordProDirectives(t *testing.T) {
+	song := `{title: Test Song}
+{subtitle: Some Band}
+{key: Am}
+{capo: 2}
+# a note to self
+
+{start_of_chorus}
+[Am]Hello [F]world [C/E] [G]
+| [Am] | [G] |
+{end_of_chorus}
+{comment: Repeat chorus}
+{sot}
+e|--3--|
+B|--0--|
+{eot}
+{start_of_verse: Verse 2}
+I [N.C.]sing a[E7]long [x2]
+{unknown_thing: 1}
+`
+	check(t, chart(t, song, "-key", "Cm"), lines(
+		"Test Song",
+		"Some Band",
+		"Key: Cm (moved from Am)",
+		"Capo: 2",
+		"",
+		"[Chorus]",
+		"Cm    Ab    Eb/G Bb",
+		"Hello world",
+		"| Cm | Bb |",
+		"(Repeat chorus)",
+		"",
+		"[Tab]",
+		"e|--3--|",
+		"B|--0--|",
+		"",
+		"[Verse 2]",
+		"  N.C.  G7   x2",
+		"I sing along",
+	))
+}
+
+func TestWhatCountsAsTitle(t *testing.T) {
+	// A short run of plain lines at the top is the title and notes.
+	s := parseSong([]byte("My Song\nThe Band\nCapo 2, slow\n\n[G]La la\n"))
+	if s.title != "My Song" || len(s.header) != 2 {
+		t.Errorf("title %q, header %q", s.title, s.header)
+	}
+	// A file that starts straight in on the song has none.
+	for _, text := range []string{
+		"[G]La la\nla la\n",
+		"G   C\nLa la\n",
+		"Verse 1\n[G]La la\n",
+		"one\ntwo\nthree\nfour\nfive\n",
+	} {
+		if s := parseSong([]byte(text)); s.title != "" {
+			t.Errorf("%q: took %q for a title", text, s.title)
+		}
+	}
+}
+
+func TestLyricsThatLookLikeChordsOrHeadings(t *testing.T) {
+	song := "Title\n\n[G]Bridge over troubled water\nA Dad and a Baby said: Go\nChorus of angels\n"
+	check(t, chart(t, song, "-up", "2"), lines(
+		"Title",
+		"Key: A (moved from G)",
+		"",
+		"A",
+		"Bridge over troubled water",
+		"A Dad and a Baby said: Go",
+		"Chorus of angels",
+	))
+}
+
+func TestMajorAndMinorKeys(t *testing.T) {
+	minorSong := "{key: Am}\n[Am]La [Dm]la [E7]la\n"
+	// A bare key name follows the song: C for a minor song means C minor.
+	if out := chart(t, minorSong, "-key", "C"); !strings.Contains(out, "Key: Cm (moved from Am)") {
+		t.Errorf("-key C on a minor song gave:\n%s", out)
+	}
+	_, errOut, code := segue(t, minorSong, "-key", "C major")
+	if code == 0 || !strings.Contains(errOut, "A minor") || !strings.Contains(errOut, "-key Cm") {
+		t.Errorf("-key 'C major' on a minor song: code %d, %q", code, errOut)
+	}
+	_, errOut, code = segue(t, bracketSong, "-key", "Em")
+	if code == 0 || !strings.Contains(errOut, "G major") || !strings.Contains(errOut, "-key E ") {
+		t.Errorf("-key Em on a major song: code %d, %q", code, errOut)
+	}
+}
+
+func TestBadInvocations(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-key", "H"}, "isn't a key"},
+		{[]string{"-from", "zz", "-key", "G"}, "isn't a key"},
+		{[]string{"-key", "A", "-up", "2"}, "not both"},
+		{[]string{"-loud"}, "-loud"},
+		{[]string{"-up", "two"}, "two"},
+		{[]string{"another.txt"}, "one song file"},
+	}
+	for _, tt := range tests {
+		out, errOut, code := segue(t, bracketSong, tt.args...)
+		if code == 0 || out != "" || !strings.Contains(errOut, tt.want) {
+			t.Errorf("segue %v: code %d, stdout %q, stderr %q", tt.args, code, out, errOut)
+		}
+	}
+
+	_, errOut, code := segue(t, "Just words\nand more words\n", "-key", "G")
+	if code == 0 || !strings.Contains(errOut, "no chords") {
+		t.Errorf("-key on a song without chords: code %d, %q", code, errOut)
+	}
+
+	var out, errOut2 bytes.Buffer
+	if code := run(nil, strings.NewReader(""), &out, &errOut2, style{}); code != 2 || !strings.Contains(errOut2.String(), "segue SONG") {
+		t.Errorf("no arguments: code %d, %q", code, errOut2.String())
+	}
+	if code := run([]string{"no-such-song.txt"}, strings.NewReader(""), &out, &errOut2, style{}); code != 1 {
+		t.Errorf("missing file: code %d", code)
+	}
+}
+
+func TestTerminalStyling(t *testing.T) {
+	var out, errOut bytes.Buffer
+	run([]string{"-"}, strings.NewReader(bracketSong), &out, &errOut, style{on: true})
+	got := out.String()
+	for _, want := range []string{"\x1b[1;4mAmazing Grace\x1b[0m", " \x1b[1mG\x1b[0m      \x1b[1mG7\x1b[0m", "\x1b[1m[Verse 1]\x1b[0m"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("styled chart lacks %q:\n%q", want, got)
+		}
+	}
+}
+
+func TestSaveKeepsTheFileAsWritten(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "song.txt")
+	dst := filepath.Join(dir, "song in E.txt")
+	song := "\ufeffMy Song\r\nKey:  G \r\n\r\n# note\r\nIntro:\tG  D/F#  Em\r\n\r\nG              D/F#\r\nWell hello there\r\nA[G]mazing [C]grace [Chorus] [x2]\r\n{key: G}\r\n"
+	if err := os.WriteFile(src, []byte(song), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	// Options may come after the file name.
+	if code := run([]string{src, "-key", "E", "-save", dst}, nil, &out, &errOut, style{}); code != 0 {
+		t.Fatalf("failed: %s", errOut.String())
+	}
+	if want := "Saved " + dst + " in E (moved from G)\n"; out.String() != want {
+		t.Errorf("printed %q, want %q", out.String(), want)
+	}
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "\ufeffMy Song\r\nKey:  E \r\n\r\n# note\r\nIntro:\tE  B/D#  C#m\r\n\r\nE              B/D#\r\nWell hello there\r\nA[E]mazing [A]grace [Chorus] [x2]\r\n{key: E}\r\n"
+	if string(got) != want {
+		t.Errorf("saved:\n%q\nwant:\n%q", got, want)
+	}
+
+	// Without a change of key the file is copied byte for byte.
+	out.Reset()
+	if code := run([]string{src, "-save", dst}, nil, &out, &errOut, style{}); code != 0 {
+		t.Fatalf("failed: %s", errOut.String())
+	}
+	if got, _ := os.ReadFile(dst); string(got) != song {
+		t.Errorf("unmoved save changed the file:\n%q", got)
+	}
+}
+
+func TestSaveKeepsChordsOverTheirWords(t *testing.T) {
+	s := parseSong([]byte("G  C    D\nla la la la\n|G |C\n"))
+	got := string(rewrite(s, transposer{shift: 1, tonic: note{letter: 5, acc: -1}}, nil))
+	check(t, got, lines("Ab Db   Eb", "la la la la", "|Ab |Db"))
+
+	s = parseSong([]byte("Ab Db   Eb\nla la la la\n"))
+	got = string(rewrite(s, transposer{shift: 11, tonic: note{letter: 4}}, nil))
+	check(t, got, lines("G  C    D", "la la la la"))
+}
+
+// A saved song must read back as the same chart the screen showed, in every
+// key, for both ways of writing chords.
+func TestSavedSongMatchesChart(t *testing.T) {
+	files, err := filepath.Glob("examples/*.txt")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no example songs found: %v", err)
+	}
+	body := func(chart string) string {
+		var keep []string
+		for _, ln := range strings.Split(chart, "\n") {
+			if !strings.HasPrefix(ln, "Key: ") {
+				keep = append(keep, ln)
+			}
+		}
+		return strings.Join(keep, "\n")
+	}
+	for _, file := range files {
+		for up := 1; up < 12; up++ {
+			saved := filepath.Join(t.TempDir(), "saved.txt")
+			var shown, discard, errOut bytes.Buffer
+			if code := run([]string{file, "-up", strconv.Itoa(up)}, nil, &shown, &errOut, style{}); code != 0 {
+				t.Fatalf("%s up %d: %s", file, up, errOut.String())
+			}
+			if code := run([]string{file, "-up", strconv.Itoa(up), "-save", saved}, nil, &discard, &errOut, style{}); code != 0 {
+				t.Fatalf("%s up %d: %s", file, up, errOut.String())
+			}
+			var reread bytes.Buffer
+			if code := run([]string{saved}, nil, &reread, &errOut, style{}); code != 0 {
+				t.Fatalf("%s up %d: %s", file, up, errOut.String())
+			}
+			if body(reread.String()) != body(shown.String()) {
+				t.Errorf("%s up %d: saved file reads back as\n%s\nbut the chart was\n%s", file, up, reread.String(), shown.String())
+			}
+		}
+	}
+}

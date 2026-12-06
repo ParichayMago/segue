@@ -1,1 +1,83 @@
 # segue
+
+Shows a song file as a chord chart in the terminal, with the chords over the
+words, and moves the song to another key.
+
+```
+$ segue examples/amazing-grace.txt -key Eb
+Amazing Grace
+John Newton
+Key: Eb (moved from G)
+
+[Verse 1]
+ Eb     Eb7        Ab        Eb
+Amazing grace, how sweet the sound
+     Eb      Cm          Bb Bb7
+That saved a wretch like me
+```
+
+## Using it
+
+```
+segue SONG                     show the chart
+segue SONG -key Eb             show it in the key of E flat
+segue SONG -up 2               show it 2 semitones higher
+segue SONG -down 3             show it 3 semitones lower
+segue SONG -key Eb -save NEW   write the song file itself in the new key
+```
+
+- `-key` takes names like `G`, `Eb`, `F#m`. For a song in a minor key, `-key C`
+  means C minor.
+- `-save` writes a copy of your file with only the chords (and the key, if the
+  file names it) changed, so nothing needs retyping. Chords written above the
+  words stay above the same words.
+- If the file doesn't say what key the song is in, segue works it out from the
+  chords and tells you what it assumed. When it gets that wrong, give the real
+  key with `-from`, as in `segue song.txt -from Em -key Am`. `-up` and `-down`
+  move the chords the same distance whatever the key is.
+- Long song? `segue song.txt | less` scrolls it.
+- Chords are bold in a terminal. Set `NO_COLOR=1` to switch that off.
+
+## Song files
+
+Plain text, with chords written either way (see [examples](examples)):
+
+```
+A[G]mazing [C]grace, how [G]sweet the sound
+```
+
+```
+ G      C               G
+Amazing grace, how sweet the sound
+```
+
+Also understood:
+
+- A title on the first line, with the artist or other notes on the lines
+  straight after it.
+- `Key: G`, `Capo: 2`, `Tempo: 90` and `Time: 3/4` lines near the top.
+- Headings such as `Verse 1`, `Chorus:` or `[Bridge]`, and chords after a
+  heading, as in `Intro: G  C  D`.
+- Lines of chords with no words, bar lines included: `| G | C | D |`.
+- Slash chords (`D/F#`) and the usual extensions (`Am7`, `Gsus4`, `Cmaj7#11`).
+- ChordPro directives such as `{title: ...}`, `{key: G}`, `{comment: ...}` and
+  `{start_of_chorus}`.
+
+## Building
+
+Needs [Go](https://go.dev/dl/) 1.22 or newer. There are no other dependencies,
+and the result is a single file you can copy to another machine.
+
+```
+go build            # for this machine: ./segue
+go test ./...
+```
+
+For a laptop with a different system, build for it here and copy the file over:
+
+```
+GOOS=windows GOARCH=amd64 go build -o segue.exe    # Windows
+GOOS=darwin  GOARCH=arm64 go build -o segue        # Mac, Apple silicon
+GOOS=darwin  GOARCH=amd64 go build -o segue        # Mac, Intel
+GOOS=linux   GOARCH=amd64 go build -o segue        # Linux
+```
