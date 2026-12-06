@@ -807,6 +807,90 @@ func TestAskingForTheKeyASongIsInPutsItsSpellingRight(t *testing.T) {
 	}
 }
 
+func TestHeadingsWithExtraWords(t *testing.T) {
+	song := lines(
+		"Head Song",
+		"",
+		"Verse 3 (quiet)",
+		"[G]La la [C]la",
+		"",
+		"Guitar solo",
+		"G  C  D  G",
+		"",
+		"Last chorus",
+		"[G]Sing it [D]out",
+		"Break my heart",
+		"and the last chorus too",
+		"",
+		"Take me to the bridge",
+		"[C]La [G]la",
+		"",
+		"G        C",
+		"Guitar solo for me",
+		"",
+		"Bridge over troubled water",
+	)
+	check(t, chart(t, song), lines(
+		"Head Song",
+		"",
+		"[Verse 3 (quiet)]",
+		"G     C",
+		"La la la",
+		"",
+		"[Guitar solo]",
+		"G  C  D  G",
+		"",
+		"[Last chorus]",
+		"G       D",
+		"Sing it out",
+		"Break my heart",
+		"and the last chorus too",
+		"",
+		"Take me to the bridge",
+		"C  G",
+		"La la",
+		"",
+		"G        C",
+		"Guitar solo for me",
+		"",
+		"Bridge over troubled water",
+	))
+}
+
+func TestWhatCountsAsAHeading(t *testing.T) {
+	// Each of these is tried as a line of its own after a blank line.
+	headings := []string{
+		"Chorus", "Verse 2", "Solo", "Last chorus", "Final Chorus", "Guitar solo", "Verse 3 (quiet)",
+		"2nd verse", "Bass solo (8 bars)", "Chorus x2", "Double chorus x2", "Instrumental break",
+		"Short intro", "Verse two", "Chorus B", "Pre-chorus 2", "Repeat chorus", "Half-time bridge",
+		"Guitar solo:", "Verse 3 (quiet):", "[Whistle solo]",
+	}
+	for _, text := range headings {
+		s := parseSong([]byte("Title\n\n" + text + "\n[G]La la\n"))
+		if len(s.lines) < 2 || s.lines[1].kind != sectionLine {
+			t.Errorf("%q was not read as a heading", text)
+		}
+	}
+	lyrics := []string{
+		"Bridge over troubled water", "Take me to the bridge", "Break my heart", "Chorus of angels",
+		"One more verse to go", "Solo tonight", "Tag along with me", "The ending was the hardest part",
+		"Hook line and sinker", "Guitar solos all night",
+	}
+	for _, text := range lyrics {
+		s := parseSong([]byte("Title\n\n" + text + "\n[G]La la\n"))
+		if len(s.lines) < 2 || s.lines[1].kind != lyricLine {
+			t.Errorf("%q was read as a heading", text)
+		}
+	}
+	// In the middle of a verse the looser wording is taken for a lyric.
+	s := parseSong([]byte("Title\n\n[G]La la\nGuitar solo\nLast chorus\n"))
+	for _, ln := range s.lines {
+		if ln.kind == sectionLine {
+			t.Errorf("%q was read as a heading in the middle of a verse", ln.text)
+		}
+	}
+}
+
 func TestMajorAndMinorKeys(t *testing.T) {
 	minorSong := "{key: Am}\n[Am]La [Dm]la [E7]la\n"
 	// A bare key name follows the song: C for a minor song means C minor.

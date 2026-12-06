@@ -113,6 +113,7 @@ var (
 	bracketRE        = regexp.MustCompile(`\[([^\[\]]*)\]`)
 	bracketLineRE    = regexp.MustCompile(`^\[([^\[\]]+)\]$`)
 	bareSectionRE    = regexp.MustCompile(`(?i)^(?:` + sectionWords + `)(?:\s+\d+)?(?:\s*\(?(?:x\s?\d+|\d+\s?x)\)?)?\s*:?$`)
+	looseSectionRE   = regexp.MustCompile(`(?i)^(?:[\pL\d'’&/.+-]+\s+){0,2}(?:` + sectionWords + `)(?:\s+(?:\d+|[a-d]|one|two|three|four|five|six|i{1,3}|iv|` + sectionWords + `))?(?:\s*\([^()]*\))?(?:\s*x\s?\d+)?$`)
 	colonSectionRE   = regexp.MustCompile(`(?i)^[^:\[\]]{0,30}\b(?:` + sectionWords + `)\b[^:\[\]]{0,30}:$`)
 	labelledRE       = regexp.MustCompile(`^\s*(\[[^\[\]]+\]|[^\[\]:|]{1,30}:)\s+(\S.*)$`)
 	fillerRE         = regexp.MustCompile(`^\[?(?:[-%/.]|\(?x\d+\)?|\(?\d+x\)?|\(?[Nn]\.?[Cc]\.?\)?)\]?$`)
@@ -420,6 +421,22 @@ func (p *parser) add(ln line) {
 	p.s.lines = append(p.s.lines, ln)
 }
 
+// afterGap reports whether source line idx opens a new block of the song:
+// the line before it is blank or a directive, or there is none.
+//
+// That is where a heading sits, and it lets a heading be told from a lyric
+// when the wording alone can't. "Guitar solo" and "Last chorus" are read as
+// headings there, in the looser form of up to two words, a section name, and
+// perhaps a number or a note in brackets. Under a line of chords or in the
+// middle of a verse, the same words are sung.
+func (p *parser) afterGap(idx int) bool {
+	if idx == 0 {
+		return true
+	}
+	prev := p.s.src[idx-1].raw
+	return strings.TrimSpace(prev) == "" || directiveRE.MatchString(prev)
+}
+
 // newPart starts a new part of the song.
 func (p *parser) newPart() {
 	p.s.parts++
@@ -502,6 +519,10 @@ func (p *parser) step() {
 		p.heading(idx, label, strings.HasPrefix(trimmed, "["))
 		p.report(idx, raw[from:])
 		p.add(line{kind: lyricLine, segs: rowSegs(toks, expandTabs(raw[from:]))})
+		return
+	}
+	if p.afterGap(idx) && looseSectionRE.MatchString(trimmed) {
+		p.heading(idx, trimmed, false)
 		return
 	}
 	p.report(idx, text)

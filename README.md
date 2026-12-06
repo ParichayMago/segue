@@ -78,7 +78,10 @@ Also understood:
   straight after it.
 - `Key: G`, `Capo: 2`, `Tempo: 90` and `Time: 3/4` lines near the top.
 - Headings such as `Verse 1`, `Chorus:` or `[Bridge]`, and chords after a
-  heading, as in `Intro: G  C  D`.
+  heading, as in `Intro: G  C  D`. A heading with more to it, such as
+  `Last chorus`, `Guitar solo` or `Verse 3 (quiet)`, is read as one when it
+  follows a blank line; with a colon or in square brackets it is read as one
+  anywhere.
 - Lines of chords with no words, bar lines included: `| G | C | D |`.
 - Notes on a line of chords, such as `G  D  Em  C  (let ring)` or
   `G  D  Em  x2`.
