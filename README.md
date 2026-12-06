@@ -37,7 +37,8 @@ segue SONG -key Eb -save NEW   write the song file itself in the new key
   chords; a line `{key: Db}` before the part says it outright.
 - `-save` writes a copy of your file with only the chords (and the key, if the
   file names it) changed, so nothing needs retyping. Chords written above the
-  words stay above the same words.
+  words stay above the same words. It won't write over a file that is already
+  there, the original included, unless you add `-replace`.
 - If the file doesn't say what key the song is in, segue works it out from the
   chords and tells you what it assumed. When it gets that wrong, give the real
   key with `-from`, as in `segue song.txt -from Em -key Am`. `-up` and `-down`

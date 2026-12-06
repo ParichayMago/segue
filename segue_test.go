@@ -978,11 +978,71 @@ func TestSaveKeepsTheFileAsWritten(t *testing.T) {
 
 	// Without a change of key the file is copied byte for byte.
 	out.Reset()
-	if code := run([]string{src, "-save", dst}, nil, &out, &errOut, screen{}); code != 0 {
+	if code := run([]string{src, "-save", dst, "-replace"}, nil, &out, &errOut, screen{}); code != 0 {
 		t.Fatalf("failed: %s", errOut.String())
 	}
 	if got, _ := os.ReadFile(dst); string(got) != song {
 		t.Errorf("unmoved save changed the file:\n%q", got)
+	}
+}
+
+func TestSaveWillNotWriteOverAFileUnlessTold(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "song.txt")
+	const original = "Key: G\n[G]La [C]la [D]la\n"
+	if err := os.WriteFile(src, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	save := func(args ...string) (stdout, stderr string, code int) {
+		var out, errOut bytes.Buffer
+		code = run(append([]string{src}, args...), nil, &out, &errOut, screen{})
+		return out.String(), errOut.String(), code
+	}
+	unchanged := func(path, want string) {
+		t.Helper()
+		if got, _ := os.ReadFile(path); string(got) != want {
+			t.Errorf("%s was changed:\n%s", path, got)
+		}
+	}
+
+	// Onto the song itself.
+	out, errOut, code := save("-key", "A", "-save", src)
+	if code != 1 || out != "" || !strings.Contains(errOut, "already there") || !strings.Contains(errOut, "-replace") {
+		t.Errorf("saving over the original: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	unchanged(src, original)
+
+	// Onto another file that exists.
+	other := filepath.Join(dir, "other.txt")
+	if err := os.WriteFile(other, []byte("keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut, code := save("-key", "A", "-save", other); code != 1 || !strings.Contains(errOut, "already there") {
+		t.Errorf("saving over another file: code %d, stderr %q", code, errOut)
+	}
+	unchanged(other, "keep me\n")
+
+	// The refusal is all that is said, even when there is more to say.
+	if _, errOut, _ := save("-from", "G", "-key", "A", "-save", other); strings.Count(errOut, "\n") != 1 {
+		t.Errorf("refusal came with more: %q", errOut)
+	}
+
+	// With -replace both go ahead.
+	if out, errOut, code := save("-key", "A", "-save", other, "-replace"); code != 0 || !strings.Contains(out, "Saved") {
+		t.Fatalf("-replace: code %d, %s%s", code, out, errOut)
+	}
+	unchanged(other, "Key: A\n[A]La [D]la [E]la\n")
+	if _, errOut, code := save("-key", "A", "-save", src, "-replace"); code != 0 {
+		t.Fatalf("-replace onto the original: code %d, %s", code, errOut)
+	}
+	unchanged(src, "Key: A\n[A]La [D]la [E]la\n")
+
+	// A new file needs no -replace, and -replace needs -save.
+	if _, errOut, code := save("-key", "G", "-save", filepath.Join(dir, "new.txt")); code != 0 {
+		t.Errorf("saving a new file: code %d, %s", code, errOut)
+	}
+	if _, errOut, code := save("-replace"); code != 2 || !strings.Contains(errOut, "-save") {
+		t.Errorf("-replace alone: code %d, %q", code, errOut)
 	}
 }
 

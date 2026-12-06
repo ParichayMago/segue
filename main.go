@@ -26,7 +26,9 @@ Options:
   -from KEY    the key the song is written in, for when the file doesn't
                say and the guess made from its chords is wrong
   -save FILE   instead of showing the chart, save the song to FILE in the
-               new key, laid out the way the original is
+               new key, laid out the way the original is; refuses if FILE
+               is already there
+  -replace     with -save, write over FILE if it is already there
   -width N     break long lines to fit a window N letters wide; left out,
                the width of the terminal window is used
 
@@ -69,6 +71,7 @@ const minWidth = 20
 
 type options struct {
 	key, from, save string
+	replace         bool
 	up, down, width int
 }
 
@@ -84,6 +87,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 	fs.StringVar(&opts.key, "key", "", "")
 	fs.StringVar(&opts.from, "from", "", "")
 	fs.StringVar(&opts.save, "save", "", "")
+	fs.BoolVar(&opts.replace, "replace", false, "")
 	fs.IntVar(&opts.up, "up", 0, "")
 	fs.IntVar(&opts.down, "down", 0, "")
 	fs.IntVar(&opts.width, "width", 0, "")
@@ -115,6 +119,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 		return fail(2, "use either -key or -up/-down, not both")
 	case opts.width < 0:
 		return fail(2, "-width %d: the width has to be a number of letters, such as 60", opts.width)
+	case opts.replace && opts.save == "":
+		return fail(2, "-replace goes with -save FILE; there is nothing to replace without it")
+	}
+	// Checked before anything else is said, so that the refusal is not lost
+	// among notes about the song.
+	if opts.save != "" && !opts.replace {
+		if _, err := os.Lstat(opts.save); err == nil {
+			return fail(1, "%s", alreadyThere(opts.save))
+		}
 	}
 
 	var data []byte
@@ -152,7 +165,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 	}
 
 	if opts.save != "" {
-		if err := os.WriteFile(opts.save, rewrite(s, p.keys, p.moved), 0o644); err != nil {
+		if err := saveFile(opts.save, rewrite(s, p.keys, p.moved), opts.replace); err != nil {
 			return fail(1, "%v", err)
 		}
 		fmt.Fprintf(stdout, "Saved %s%s\n", opts.save, p.summary)
@@ -171,6 +184,30 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 		return fail(1, "%v", err)
 	}
 	return 0
+}
+
+func alreadyThere(path string) string {
+	return path + " is already there, so nothing was saved. Add -replace to write over it."
+}
+
+// saveFile writes data to path. Unless replace is set it will not touch a
+// file that already exists.
+func saveFile(path string, data []byte, replace bool) error {
+	if replace {
+		return os.WriteFile(path, data, 0o644)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return errors.New(alreadyThere(path))
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // plan is what the options come to for one song: how far to move it, how to
