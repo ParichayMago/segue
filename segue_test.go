@@ -298,7 +298,7 @@ func TestWhatCountsAsAChordRow(t *testing.T) {
 	rows := []string{
 		"G", "G  C  D", "| G | C | D |", "||: Am . . . | C . . . :||", "G D Em C x2", "G - D - Em",
 		"G D/F# Em7 C (let ring)", "(softly) G D", "G (2 bars) D (2 bars)", "G D Em hold", "G D Em C x 2",
-		"(G D) Em", "N.C. G",
+		"(G D) Em", "N.C. G", "G [d] C", "[Hm] G D", "D/f# G",
 	}
 	for _, row := range rows {
 		if _, ok := chordLine(row); !ok {
@@ -308,12 +308,126 @@ func TestWhatCountsAsAChordRow(t *testing.T) {
 	words := []string{
 		"", "Am I a fool", "A day in the life", "Tuning: D A D G A D", "Capo 2, key of G", "G hold",
 		"(repeat chorus)", "Dad and Ed", "A B C easy as one two three", "x2", "| |",
+		"[G] [C] [D]", "| [Am] | [G] |", "[G]la la [C]la", "[x2]", "bm g d a", "a b c",
 	}
 	for _, text := range words {
 		if _, ok := chordLine(text); ok {
 			t.Errorf("%q was read as a row of chords", text)
 		}
 	}
+}
+
+const lowerCaseSong = `Low Song
+Key: D
+
+Verse 1
+[D]Walking [bm]down the [G]line with [D/f#]you
+[em]Never [a7]looking [bb]back [f#m7/c#]
+`
+
+func TestLowerCaseChordsInBrackets(t *testing.T) {
+	out, errOut, code := segue(t, lowerCaseSong)
+	if code != 0 || errOut != "" {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+	check(t, out, lines(
+		"Low Song",
+		"Key: D",
+		"",
+		"[Verse 1]",
+		"D       Bm       G         D/F#",
+		"Walking down the line with you",
+		"Em    A7      Bb   F#m7/C#",
+		"Never looking back",
+	))
+	check(t, chart(t, lowerCaseSong, "-key", "E"), lines(
+		"Low Song",
+		"Key: E (moved from D)",
+		"",
+		"[Verse 1]",
+		"E       C#m      A         E/G#",
+		"Walking down the line with you",
+		"F#m   B7      C    G#m7/D#",
+		"Never looking back",
+	))
+}
+
+func TestSaveKeepsLowerCaseChordsLowerCase(t *testing.T) {
+	saved := filepath.Join(t.TempDir(), "saved.txt")
+	if out, errOut, code := segue(t, lowerCaseSong, "-key", "E", "-save", saved); code != 0 {
+		t.Fatalf("failed: %s%s", out, errOut)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, string(got), lines(
+		"Low Song",
+		"Key: E",
+		"",
+		"Verse 1",
+		"[E]Walking [c#m]down the [A]line with [E/g#]you",
+		"[f#m]Never [b7]looking [c]back [g#m7/d#]",
+	))
+}
+
+func TestUnreadBracketsAreReported(t *testing.T) {
+	song := lines(
+		"Song [live version]", // 1: a title is not part of the song
+		"Key: D",
+		"",
+		"[Chorus]",
+		"[D]One [Hm7]two [whistle] three [x2]", // 5
+		"[Chorus] [G]la [N.C.]la [bridge]",
+		"no chords here [Dsu4]", // 7
+		"",
+		"D  G  [Hm]  A  [x2]", // 9
+		"D     G",
+		"la la [oops] la", // 11
+		"[Gsu4]",          // 12
+		"[Guitar riff]",
+		"[Intro] D  [what]  G", // 14
+	)
+	out, errOut, code := segue(t, song, "-key", "E")
+	if code != 0 {
+		t.Fatalf("failed: %s", errOut)
+	}
+	check(t, errOut, lines(
+		"segue: couldn't read these as chords, so they are left as written:",
+		"  line 5: [Hm7] [whistle]",
+		"  line 7: [Dsu4]",
+		"  line 9: [Hm]",
+		"  line 11: [oops]",
+		"  line 12: [Gsu4]",
+		"  line 14: [what]",
+	))
+	// Everything round an unread bracket still moves.
+	for _, want := range []string{"One [Hm7]two [whistle] three", "E  A  [Hm]  B  [x2]", "E  [what]  A"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("chart lacks %q:\n%s", want, out)
+		}
+	}
+
+	// The same list comes with a saved file, and without a change of key.
+	if _, saveErr, _ := segue(t, song, "-key", "E", "-save", filepath.Join(t.TempDir(), "s.txt")); saveErr != errOut {
+		t.Errorf("-save reported:\n%s", saveErr)
+	}
+	if _, plainErr, _ := segue(t, song); plainErr != errOut {
+		t.Errorf("without a move, reported:\n%s", plainErr)
+	}
+}
+
+func TestBracketedChordsOnAChordRow(t *testing.T) {
+	song := "G  [d]  C [em][G]\nla la la la la la\n"
+	check(t, chart(t, song, "-from", "G", "-up", "2"), lines(
+		"Key: A (moved from G)",
+		"",
+		"A  [E]  D [F#m] [A]",
+		"la la la la la   la",
+	))
+	s := parseSong([]byte(song))
+	got := string(rewrite(s, transposer{shift: 2, tonic: note{letter: 5}}, nil))
+	check(t, got, lines("A  [e]  D [f#m][A]", "la la la la la la"))
 }
 
 func TestMajorAndMinorKeys(t *testing.T) {

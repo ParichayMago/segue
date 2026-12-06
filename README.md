@@ -35,6 +35,8 @@ segue SONG -key Eb -save NEW   write the song file itself in the new key
   chords and tells you what it assumed. When it gets that wrong, give the real
   key with `-from`, as in `segue song.txt -from Em -key Am`. `-up` and `-down`
   move the chords the same distance whatever the key is.
+- Anything in square brackets that segue can't read as a chord is listed with
+  its line number and left as written.
 - Long song? `segue song.txt | less` scrolls it.
 - Chords are bold in a terminal. Set `NO_COLOR=1` to switch that off.
 
@@ -62,6 +64,8 @@ Also understood:
 - Notes on a line of chords, such as `G  D  Em  C  (let ring)` or
   `G  D  Em  x2`.
 - Slash chords (`D/F#`) and the usual extensions (`Am7`, `Gsus4`, `Cmaj7#11`).
+- Chords in square brackets typed in lower case (`[bm]`, `[D/f#]`). The chart
+  shows them in capitals; a saved file keeps them the way they were typed.
 - ChordPro directives such as `{title: ...}`, `{key: G}`, `{comment: ...}` and
   `{start_of_chorus}`.
 

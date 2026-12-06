@@ -111,7 +111,7 @@ func (r *renderer) pair(segs []seg) {
 	topW, bottomW := 0, 0
 	for i, sg := range segs {
 		if sg.mark != nil {
-			name := r.t.mark(*sg.mark)
+			name := r.t.show(*sg.mark)
 			top.WriteString(strings.Repeat(" ", bottomW-topW))
 			top.WriteString(r.styled(sg.mark, name))
 			topW = bottomW + utf8.RuneCountInString(name)
@@ -144,7 +144,7 @@ func (r *renderer) row(segs []seg) {
 	for i, sg := range segs {
 		text := sg.text
 		if sg.mark != nil {
-			name := r.t.mark(*sg.mark)
+			name := r.t.show(*sg.mark)
 			b.WriteString(r.styled(sg.mark, name))
 			grown := utf8.RuneCountInString(name) - utf8.RuneCountInString(sg.mark.raw)
 			spaces := len(text) - len(strings.TrimLeft(text, " "))

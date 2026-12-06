@@ -32,13 +32,19 @@ func (n note) String() string {
 func mod12(n int) int { return ((n % 12) + 12) % 12 }
 
 // readNote reads a note name from the start of s and returns what follows it.
-func readNote(s string) (n note, rest string, ok bool) {
+// With anyCase the letter may be lower case, which lower reports.
+func readNote(s string, anyCase bool) (n note, lower bool, rest string, ok bool) {
 	if s == "" {
-		return n, s, false
+		return n, false, s, false
 	}
-	i := strings.IndexByte(letterNames, s[0])
+	letter := s[0]
+	if anyCase && letter >= 'a' && letter <= 'g' {
+		lower = true
+		letter -= 'a' - 'A'
+	}
+	i := strings.IndexByte(letterNames, letter)
 	if i < 0 {
-		return n, s, false
+		return n, false, s, false
 	}
 	n.letter = i
 	rest = s[1:]
@@ -52,7 +58,7 @@ func readNote(s string) (n note, rest string, ok bool) {
 			break
 		}
 	}
-	return n, rest, true
+	return n, lower, rest, true
 }
 
 // chord is a chord name split into the parts that move when transposing (root
@@ -62,21 +68,27 @@ type chord struct {
 	quality string
 	bass    note
 	hasBass bool
+
+	// The letter was typed in lower case, as in "bm" or "D/f#".
+	lowerRoot, lowerBass bool
 }
 
 // qualityRE is deliberately strict so that ordinary words starting with A-G
 // ("Chorus", "Bridge", "Dad") are not taken for chords.
 var qualityRE = regexp.MustCompile(`^(?:maj|min|dim|aug|sus|add|alt|omit|no|m|M|[0-9]+|/[0-9]+|[#b♯♭+°øΔ^(),-])*\**$`)
 
-func parseChord(s string) (chord, bool) {
-	root, rest, ok := readNote(s)
+// parseChord reads a chord name. A lower-case root ("bm") is accepted only
+// with anyCase, which callers set where the text can't be a lyric; a
+// lower-case bass note after a slash ("D/f#") is always accepted.
+func parseChord(s string, anyCase bool) (chord, bool) {
+	root, lower, rest, ok := readNote(s, anyCase)
 	if !ok {
 		return chord{}, false
 	}
-	c := chord{root: root, quality: rest}
+	c := chord{root: root, quality: rest, lowerRoot: lower}
 	if i := strings.LastIndexByte(rest, '/'); i >= 0 {
-		if b, tail, ok := readNote(rest[i+1:]); ok && tail == "" {
-			c.quality, c.bass, c.hasBass = rest[:i], b, true
+		if b, lower, tail, ok := readNote(rest[i+1:], true); ok && tail == "" {
+			c.quality, c.bass, c.hasBass, c.lowerBass = rest[:i], b, true, lower
 		}
 	}
 	// A second accidental straight after the root ("Abb", "F##5") can't be
@@ -88,12 +100,28 @@ func parseChord(s string) (chord, bool) {
 	return c, true
 }
 
+// String gives the chord's name in the usual capitals.
 func (c chord) String() string {
 	s := c.root.String() + c.quality
 	if c.hasBass {
 		s += "/" + c.bass.String()
 	}
 	return s
+}
+
+// typed gives the chord's name in the case its letters were typed in.
+func (c chord) typed() string {
+	root, bass := c.root.String(), c.bass.String()
+	if c.lowerRoot {
+		root = strings.ToLower(root)
+	}
+	if c.lowerBass {
+		bass = strings.ToLower(bass)
+	}
+	if c.hasBass {
+		return root + c.quality + "/" + bass
+	}
+	return root + c.quality
 }
 
 type flavour int
@@ -194,7 +222,9 @@ type markPart struct {
 
 var spaceRunRE = regexp.MustCompile(`\s+|\S+`)
 
-func parseMark(raw string) mark {
+// parseMark reads what a mark holds. anyCase allows chords typed in lower
+// case, and is set for text inside square brackets.
+func parseMark(raw string, anyCase bool) mark {
 	m := mark{raw: raw}
 	for _, f := range spaceRunRE.FindAllString(raw, -1) {
 		if strings.TrimSpace(f) == "" {
@@ -206,7 +236,7 @@ func parseMark(raw string) mark {
 			m.parts = append(m.parts, markPart{lit: "("})
 			name = f[1:]
 		}
-		c, ok := parseChord(name)
+		c, ok := parseChord(name, anyCase)
 		if !ok {
 			return mark{raw: raw}
 		}
@@ -216,14 +246,29 @@ func parseMark(raw string) mark {
 	return m
 }
 
-func (t transposer) mark(m mark) string {
+// show gives the mark as the chart displays it: moved to the new key, with
+// chord letters in capitals however they were typed.
+func (t transposer) show(m mark) string {
+	if m.chords == 0 {
+		return m.raw
+	}
+	return m.join(func(c chord) string { return t.chord(c).String() })
+}
+
+// write gives the mark as it goes into a saved song file: moved to the new
+// key, with chord letters in the case they were typed in.
+func (t transposer) write(m mark) string {
 	if t.shift == 0 || m.chords == 0 {
 		return m.raw
 	}
+	return m.join(func(c chord) string { return t.chord(c).typed() })
+}
+
+func (m mark) join(name func(chord) string) string {
 	var b strings.Builder
 	for _, p := range m.parts {
 		if p.isChord {
-			b.WriteString(t.chord(p.chord).String())
+			b.WriteString(name(p.chord))
 		} else {
 			b.WriteString(p.lit)
 		}

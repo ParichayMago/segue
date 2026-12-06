@@ -59,7 +59,7 @@ func TestGuessKey(t *testing.T) {
 	for _, tt := range tests {
 		var chords []chord
 		for _, name := range strings.Fields(tt.chords) {
-			c, ok := parseChord(name)
+			c, ok := parseChord(name, false)
 			if !ok {
 				t.Fatalf("parseChord(%q) was rejected", name)
 			}

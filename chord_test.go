@@ -8,7 +8,7 @@ func TestParseChord(t *testing.T) {
 		"E7#9", "C6/9", "Dm7b5", "A°", "G+", "C♯m", "Ebdim7", "C7(b9)", "Am/G", "B5", "A-7",
 	}
 	for _, s := range chords {
-		if _, ok := parseChord(s); !ok {
+		if _, ok := parseChord(s, false); !ok {
 			t.Errorf("parseChord(%q) was rejected", s)
 		}
 	}
@@ -17,19 +17,51 @@ func TestParseChord(t *testing.T) {
 		"H", "x2", "N.C.", "g", "Verse", "End", "Fine", "Break", "Dim", "A/Z", "Abb", "F##5",
 	}
 	for _, s := range words {
-		if c, ok := parseChord(s); ok {
+		if c, ok := parseChord(s, false); ok {
 			t.Errorf("parseChord(%q) was accepted as %v", s, c)
 		}
 	}
 }
 
+func TestLowerCaseChords(t *testing.T) {
+	tests := []struct{ in, capitals string }{
+		{"bm", "Bm"}, {"f#m7", "F#m7"}, {"bb", "Bb"}, {"bbm", "Bbm"}, {"ab", "Ab"}, {"a", "A"},
+		{"d/f#", "D/F#"}, {"D/f#", "D/F#"}, {"gsus4", "Gsus4"}, {"cmaj7", "Cmaj7"}, {"eb/g", "Eb/G"},
+	}
+	for _, tt := range tests {
+		c, ok := parseChord(tt.in, true)
+		if !ok || c.String() != tt.capitals || c.typed() != tt.in {
+			t.Errorf("parseChord(%q) = %q (typed %q), %v; want %q", tt.in, c, c.typed(), ok, tt.capitals)
+		}
+	}
+	// Words that turn up in brackets must not become chords.
+	for _, word := range []string{"chorus", "bridge", "bass", "end", "add", "dim", "coda", "fade", "break", "all", "hm"} {
+		if c, ok := parseChord(word, true); ok {
+			t.Errorf("parseChord(%q) was accepted as %v", word, c)
+		}
+	}
+	// Outside brackets a lower-case root could be a lyric; a bass note can't.
+	if _, ok := parseChord("bm", false); ok {
+		t.Error(`"bm" was accepted where lower case isn't allowed`)
+	}
+	if c, ok := parseChord("D/f#", false); !ok || c.typed() != "D/f#" {
+		t.Errorf(`"D/f#" = %v, %v`, c, ok)
+	}
+
+	c, _ := parseChord("d/f#", true)
+	moved := transposer{shift: 2, tonic: note{letter: 2}}.chord(c)
+	if moved.String() != "E/G#" || moved.typed() != "e/g#" {
+		t.Errorf("d/f# up a tone = %q (typed %q)", moved, moved.typed())
+	}
+}
+
 func TestParseChordParts(t *testing.T) {
-	c, ok := parseChord("Bbm7/Ab")
+	c, ok := parseChord("Bbm7/Ab", false)
 	if !ok || c.root.String() != "Bb" || c.quality != "m7" || !c.hasBass || c.bass.String() != "Ab" {
 		t.Errorf("Bbm7/Ab parsed as %+v", c)
 	}
 	// "/9" is part of the chord's name, not a bass note.
-	c, ok = parseChord("C6/9")
+	c, ok = parseChord("C6/9", false)
 	if !ok || c.hasBass || c.quality != "6/9" {
 		t.Errorf("C6/9 parsed as %+v", c)
 	}
@@ -57,7 +89,7 @@ func TestTransposeSpelling(t *testing.T) {
 		to, _, _ := parseKey(tt.to)
 		tr := transposer{shift: mod12(to.tonic.pitch() - from.tonic.pitch()), tonic: to.tonic}
 		for i, name := range tt.in {
-			c, ok := parseChord(name)
+			c, ok := parseChord(name, false)
 			if !ok {
 				t.Fatalf("parseChord(%q) was rejected", name)
 			}
@@ -72,7 +104,7 @@ func TestTransposeSpelling(t *testing.T) {
 // higher, and never be given a name a chart wouldn't use.
 func TestTransposePitches(t *testing.T) {
 	for _, name := range []string{"C", "C#m", "Db7", "D/F#", "Eb/G", "E", "F#m7/E", "Gb", "G#dim", "Ab/C", "A#", "Bbmaj7", "B/D#"} {
-		c, _ := parseChord(name)
+		c, _ := parseChord(name, false)
 		for shift := 1; shift < 12; shift++ {
 			for _, minor := range []bool{false, true} {
 				for tonic := 0; tonic < 12; tonic++ {
@@ -101,7 +133,7 @@ func TestMark(t *testing.T) {
 		{"G then", "G then"},
 	}
 	for _, tt := range tests {
-		if got := tr.mark(parseMark(tt.in)); got != tt.want {
+		if got := tr.write(parseMark(tt.in, false)); got != tt.want {
 			t.Errorf("mark %q up a tone = %q, want %q", tt.in, got, tt.want)
 		}
 	}

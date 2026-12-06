@@ -48,12 +48,22 @@ type srcLine struct {
 
 type metaItem struct{ label, value string }
 
+// unread is a pair of square brackets segue could not make sense of.
+type unread struct {
+	line int // counted from 1
+	text string
+}
+
 type song struct {
 	title   string
 	header  []string // artist and any other notes under the title
 	keyText string
 	meta    []metaItem
 	lines   []line
+
+	// unread lists brackets that were left as written because they hold
+	// nothing segue understands.
+	unread []unread
 
 	src []srcLine
 	bom bool
@@ -112,16 +122,17 @@ func expandTabs(s string) string {
 
 // token is a word on a row of chords, with the column it starts in.
 type token struct {
-	col  int
-	text string
-	mark mark
+	col       int
+	text      string
+	mark      mark
+	bracketed bool // written in square brackets, as in "[G]"
 }
 
 func isBar(r rune) bool { return r == '|' || r == ':' }
 
 // tokenize splits a row of chords on spaces. Bar lines form tokens of their
-// own, so "|G" is a bar line followed by G, and a note in brackets such as
-// "(let ring)" is kept whole.
+// own, so "|G" is a bar line followed by G. A note in round brackets such as
+// "(let ring)" is kept whole, and so is anything in square brackets.
 func tokenize(s string) []token {
 	var toks []token
 	runes := []rune(s)
@@ -132,21 +143,39 @@ func tokenize(s string) []token {
 		}
 		j, bar := i, isBar(runes[i])
 		if runes[i] == '(' {
-			for k := i + 1; k < len(runes); k++ {
-				if runes[k] == ')' {
-					j = k
-					break
-				}
+			if k := indexRune(runes, ')', i); k >= 0 {
+				j = k
 			}
 		}
 		for j < len(runes) && !unicode.IsSpace(runes[j]) && isBar(runes[j]) == bar {
 			j++
 		}
-		text := string(runes[i:j])
-		toks = append(toks, token{col: i, text: text, mark: parseMark(text)})
+		tk := token{col: i}
+		if k := indexRune(runes, ']', i); runes[i] == '[' && k >= 0 {
+			j = k + 1
+			tk.bracketed = true
+			tk.mark = mark{raw: string(runes[i:j])}
+			if inner := parseMark(string(runes[i+1:k]), true); inner.chords > 0 {
+				tk.mark.chords = inner.chords
+				tk.mark.parts = append(append([]markPart{{lit: "["}}, inner.parts...), markPart{lit: "]"})
+			}
+		} else {
+			tk.mark = parseMark(string(runes[i:j]), false)
+		}
+		tk.text = string(runes[i:j])
+		toks = append(toks, tk)
 		i = j
 	}
 	return toks
+}
+
+func indexRune(runes []rune, r rune, from int) int {
+	for i := from; i < len(runes); i++ {
+		if runes[i] == r {
+			return i
+		}
+	}
+	return -1
 }
 
 // chordLine reports whether s is a row of chords. Besides chords a row may
@@ -154,22 +183,28 @@ func tokenize(s string) []token {
 // words are taken for notes too ("G D Em hold"), but only after the first
 // chord and only while the chords outnumber them, so that a lyric such as
 // "Am I a fool" or a line like "Tuning: D A D G A D" is left alone.
+//
+// A line whose chords are all in square brackets is not a row: it is lyrics
+// with chords written in, even when there are no words yet.
 func chordLine(s string) ([]token, bool) {
 	toks := tokenize(s)
-	chords, words := 0, 0
+	chords, bare, words := 0, 0, 0
 	for _, t := range toks {
 		switch {
 		case t.mark.chords > 0:
 			chords++
+			if !t.bracketed {
+				bare++
+			}
 		case isBar([]rune(t.text)[0]), fillerRE.MatchString(t.text):
-		case strings.HasPrefix(t.text, "(") && strings.HasSuffix(t.text, ")"):
+		case t.bracketed, strings.HasPrefix(t.text, "(") && strings.HasSuffix(t.text, ")"):
 		case chords == 0:
 			return nil, false
 		default:
 			words++
 		}
 	}
-	return toks, chords > words && (words == 0 || chords >= 2)
+	return toks, bare > 0 && chords > words && (words == 0 || chords >= 2)
 }
 
 // inlineSegs splits lyrics with [chords] in them. Brackets that hold neither
@@ -180,7 +215,7 @@ func inlineSegs(s string) ([]seg, bool) {
 	pos, found := 0, false
 	for _, loc := range bracketRE.FindAllStringSubmatchIndex(s, -1) {
 		inner := strings.TrimSpace(s[loc[2]:loc[3]])
-		m := parseMark(inner)
+		m := parseMark(inner, true)
 		if m.chords == 0 && !fillerRE.MatchString(inner) {
 			continue
 		}
@@ -203,15 +238,50 @@ func sectionLabel(s string) (string, bool) {
 	s = strings.TrimSpace(s)
 	if m := bracketLineRE.FindStringSubmatch(s); m != nil {
 		inner := strings.TrimSpace(m[1])
-		if parseMark(inner).chords > 0 || fillerRE.MatchString(inner) {
+		if parseMark(inner, true).chords > 0 || fillerRE.MatchString(inner) {
 			return "", false
 		}
 		return inner, true
 	}
-	if bareSectionRE.MatchString(s) || colonSectionRE.MatchString(s) {
+	if isSectionName(s) {
 		return strings.TrimSpace(strings.TrimSuffix(s, ":")), true
 	}
 	return "", false
+}
+
+func isSectionName(s string) bool {
+	return bareSectionRE.MatchString(s) || colonSectionRE.MatchString(s)
+}
+
+// unreadBrackets lists the square brackets in a line of the song that hold
+// nothing segue understands: not a chord, a repeat count or a section name.
+func unreadBrackets(s string) []string {
+	var out []string
+	for _, loc := range bracketRE.FindAllStringSubmatchIndex(s, -1) {
+		inner := strings.TrimSpace(s[loc[2]:loc[3]])
+		if inner == "" || parseMark(inner, true).chords > 0 || fillerRE.MatchString(inner) || isSectionName(inner) {
+			continue
+		}
+		out = append(out, s[loc[0]:loc[1]])
+	}
+	return out
+}
+
+// looksLikeChord reports whether a bracketed heading is more likely a chord
+// that couldn't be read: a single word with a digit, sharp or slash in it
+// ("Gsu4", "D/x"), or a chord in the German spelling with H for B ("Hm7").
+func looksLikeChord(label string) bool {
+	if strings.ContainsAny(label, " \t") || isSectionName(label) {
+		return false
+	}
+	if strings.ContainsAny(label, "0123456789#♯♭/+") {
+		return true
+	}
+	if label[0] == 'H' || label[0] == 'h' {
+		_, ok := parseChord("B"+label[1:], true)
+		return ok
+	}
+	return false
 }
 
 // labelledChords recognises a heading and chords sharing a line, as in
@@ -325,6 +395,21 @@ func parseSong(data []byte) *song {
 
 func (p *parser) add(ln line) { p.s.lines = append(p.s.lines, ln) }
 
+// heading adds a section heading found on source line idx.
+func (p *parser) heading(idx int, label string, bracketed bool) {
+	if bracketed && looksLikeChord(label) {
+		p.s.unread = append(p.s.unread, unread{idx + 1, "[" + label + "]"})
+	}
+	p.add(line{kind: sectionLine, text: label})
+}
+
+// report notes any brackets on source line idx that could not be read.
+func (p *parser) report(idx int, text string) {
+	for _, b := range unreadBrackets(text) {
+		p.s.unread = append(p.s.unread, unread{idx + 1, b})
+	}
+}
+
 func (p *parser) step() {
 	s := p.s
 	idx := p.i
@@ -371,19 +456,22 @@ func (p *parser) step() {
 	}
 
 	if label, ok := sectionLabel(trimmed); ok {
-		p.add(line{kind: sectionLine, text: label})
+		p.heading(idx, label, strings.HasPrefix(trimmed, "["))
 		return
 	}
 	if label, from, toks, ok := labelledChords(raw); ok {
 		s.src[idx].kind, s.src[idx].from = srcChords, from
-		p.add(line{kind: sectionLine, text: label})
+		p.heading(idx, label, strings.HasPrefix(trimmed, "["))
+		p.report(idx, raw[from:])
 		p.add(line{kind: lyricLine, segs: rowSegs(toks, expandTabs(raw[from:]))})
 		return
 	}
+	p.report(idx, text)
 	if toks, ok := chordLine(text); ok {
 		s.src[idx].kind = srcChords
 		if p.i < len(s.src) && isLyric(s.src[p.i].raw) {
 			lyric := strings.TrimRightFunc(expandTabs(s.src[p.i].raw), unicode.IsSpace)
+			p.report(p.i, lyric)
 			p.i++
 			p.add(line{kind: lyricLine, segs: pairSegs(toks, lyric)})
 			return

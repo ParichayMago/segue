@@ -19,7 +19,7 @@ func rewrite(s *song, t transposer, newKey func(key) key) []byte {
 			switch ln.kind {
 			case srcInline:
 				text = bracketRE.ReplaceAllStringFunc(ln.raw, func(b string) string {
-					return "[" + t.mark(parseMark(b[1:len(b)-1])) + "]"
+					return "[" + t.write(parseMark(b[1:len(b)-1], true)) + "]"
 				})
 			case srcChords:
 				text = ln.raw[:ln.from] + rewriteRow(ln.raw[ln.from:], t)
@@ -50,7 +50,7 @@ func rewriteRow(row string, t transposer) string {
 			b.WriteByte(' ')
 			width++
 		}
-		name := t.mark(tk.mark)
+		name := t.write(tk.mark)
 		b.WriteString(name)
 		width += utf8.RuneCountInString(name)
 		prevEnd = tk.col + utf8.RuneCountInString(tk.text)

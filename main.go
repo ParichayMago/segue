@@ -119,6 +119,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, st style) int
 	if p.notice != "" {
 		fmt.Fprintf(stderr, "segue: %s\n", p.notice)
 	}
+	if len(s.unread) > 0 {
+		fmt.Fprintln(stderr, "segue: couldn't read these as chords, so they are left as written:")
+		for i, u := range s.unread {
+			switch {
+			case i > 0 && u.line == s.unread[i-1].line:
+				fmt.Fprintf(stderr, " %s", u.text)
+			case i > 0:
+				fmt.Fprintf(stderr, "\n  line %d: %s", u.line, u.text)
+			default:
+				fmt.Fprintf(stderr, "  line %d: %s", u.line, u.text)
+			}
+		}
+		fmt.Fprintln(stderr)
+	}
 
 	if opts.save != "" {
 		if err := os.WriteFile(opts.save, rewrite(s, p.t, p.newKey), 0o644); err != nil {
