@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -243,9 +244,12 @@ func TestSetlistInvocations(t *testing.T) {
 	}{
 		{[]string{"-setlist", list, filepath.Join(dir, "grace.txt")}, 2, "without a song file"},
 		{[]string{filepath.Join(dir, "grace.txt"), "-setlist", list}, 2, "without a song file"},
-		{[]string{"-setlist", list, "-key", "G"}, 2, "without other options"},
-		{[]string{"-up", "2", "-setlist", list}, 2, "without other options"},
-		{[]string{"-setlist", list, "-width", "60"}, 2, "without other options"},
+		{[]string{"-setlist", list, "-key", "G"}, 2, "-key doesn't go with -setlist"},
+		{[]string{"-up", "0", "-setlist", list}, 2, "-up doesn't go with -setlist"},
+		{[]string{"-setlist", list, "-charts", "-save", filepath.Join(dir, "new.txt")}, 2, "-save doesn't go with -setlist"},
+		{[]string{"-setlist", list, "-width", "60"}, 2, "-width goes with -charts"},
+		{[]string{"-setlist", list, "-charts", "-width", "-5"}, 2, "has to be a number of letters"},
+		{[]string{filepath.Join(dir, "grace.txt"), "-charts"}, 2, "-charts goes with -setlist"},
 		{[]string{"-setlist"}, 2, "-setlist"},
 		{[]string{"-setlist", filepath.Join(dir, "friday.txt")}, 1, "there is no setlist at"},
 		{[]string{"-setlist", dir}, 1, dir},
@@ -327,4 +331,199 @@ func TestSongLength(t *testing.T) {
 	s := parseSong([]byte(song))
 	got := string(rewrite(s, keyMap{main: transposer{shift: 2, tonic: note{letter: 5}}}, func(key) key { return key{tonic: note{letter: 5}} }))
 	check(t, got, "My Song\nKey: A\nLength: 3:40\nTempo: 90\n\n[A]La [D]la\n")
+}
+
+// charts runs segue -setlist gig.txt -charts in a fresh folder holding the
+// given files.
+func charts(t *testing.T, files map[string]string, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errOut bytes.Buffer
+	args = append([]string{"-setlist", filepath.Join(dir, "gig.txt"), "-charts"}, args...)
+	code = run(args, nil, &out, &errOut, screen{})
+	return out.String(), strings.ReplaceAll(errOut.String(), dir+string(filepath.Separator), ""), code
+}
+
+func TestChartsForTheNight(t *testing.T) {
+	setlist := lines(
+		"The Crown",
+		"",
+		"Set 1",
+		"grace.txt   Eb",
+		"fair.txt",
+		"Encore",
+		"wagon wheel.txt  G  5:00",
+	)
+	out, errOut, code := charts(t, with(gigSongs, "gig.txt", setlist))
+	if code != 0 || errOut != "" {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+	check(t, out, lines(
+		"-- Set 1, song 1 of 2 --",
+		"",
+		"Amazing Grace",
+		"Key: Eb (moved from G)",
+		"Length: 3:30",
+		"",
+		" Eb     Ab",
+		"Amazing grace",
+		"",
+		"-- Set 1, song 2 of 2 --",
+		"",
+		"Scarborough Fair",
+		"Key: Am",
+		"Length: 4:10",
+		"",
+		"Am      G",
+		"Are you going",
+		"",
+		"-- Encore, song 1 of 1 --",
+		"",
+		"Wagon Wheel",
+		"Key: G (moved from A)",
+		"Length: 4:12",
+		"",
+		"G       D",
+		"Rock me mama",
+	))
+
+	// Without set headings the songs are numbered through.
+	out, _, _ = charts(t, with(gigSongs, "gig.txt", "fair.txt Em\ngrace.txt\n"))
+	for _, want := range []string{"-- Song 1 of 2 --\n\nScarborough Fair\nKey: Em (moved from Am)\n", "\n-- Song 2 of 2 --\n\nAmazing Grace\nKey: G\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("charts lack %q:\n%s", want, out)
+		}
+	}
+}
+
+// Each chart must be the one segue shows for the song on its own when given
+// the setlist's key with -key.
+func TestSetlistChartsMatchSingleCharts(t *testing.T) {
+	keys := []string{"", "G", "Eb", "F#", "A#", "c", "Db"}
+	var setlist []string
+	songs := exampleSongs(t)
+	for _, key := range keys {
+		for _, song := range songs {
+			setlist = append(setlist, filepath.Base(song)+" "+key)
+		}
+	}
+	for _, width := range []string{"", "40"} {
+		var out, errOut bytes.Buffer
+		args := []string{"-setlist", "-", "-charts"}
+		if width != "" {
+			args = append(args, "-width", width)
+		}
+		t.Chdir("examples")
+		code := run(args, strings.NewReader(lines(setlist...)), &out, &errOut, screen{})
+		t.Chdir("..")
+		if code != 0 {
+			t.Fatalf("code %d, stderr %q", code, errOut.String())
+		}
+		got := out.String()
+		n := 0
+		for _, key := range keys {
+			for _, song := range songs {
+				n++
+				args := []string{song}
+				if key != "" {
+					args = append(args, "-key", key)
+				}
+				if width != "" {
+					args = append(args, "-width", width)
+				}
+				var single, discard bytes.Buffer
+				if code := run(args, nil, &single, &discard, screen{}); code != 0 {
+					t.Fatalf("segue %v: %s", args, discard.String())
+				}
+				want := "-- Song " + strconv.Itoa(n) + " of " + strconv.Itoa(len(setlist)) + " --\n\n" + single.String()
+				if !strings.HasPrefix(got, want) {
+					t.Fatalf("%s in %q at width %q: charts go on\n%s\nwant\n%s", song, key, width, got[:min(len(got), len(want))], want)
+				}
+				got = strings.TrimPrefix(got[len(want):], "\n")
+			}
+		}
+		if got != "" {
+			t.Errorf("charts end with more than the songs: %q", got)
+		}
+	}
+}
+
+func TestChartsSayWhatTheyAreUnsureOf(t *testing.T) {
+	files := map[string]string{
+		"unkeyed.txt": "Unkeyed\n\n[G]La [C]la [D]la [G]la\n",
+		"odd.txt":     "Odd\nKey: G\n\n[G]La [Gsu4]la\n[H7]La\n",
+		"words.txt":   "Just Words\n\nLa la la\nla la la\n",
+		"gig.txt":     lines("unkeyed.txt A", "odd.txt", "words.txt Bb", "unkeyed.txt A", "odd.txt D", "unkeyed.txt"),
+	}
+	out, errOut, code := charts(t, files)
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+	// Said once each, though both songs are played twice.
+	check(t, errOut, lines(
+		`segue: unkeyed.txt doesn't say what key the song is in; going by its chords, it's G. If that's wrong, name the key in a "Key:" line near the top of the file.`,
+		"segue: couldn't read these as chords in odd.txt, so they are left as written:",
+		"  line 4: [Gsu4]",
+		"  line 5: [H7]",
+	))
+	for _, want := range []string{
+		"-- Song 1 of 6 --\n\nUnkeyed\nKey: A (moved from G)\n\nA  D  E  A\n",
+		// Words have no chords to move, but the key is still shown.
+		"-- Song 3 of 6 --\n\nJust Words\nKey: Bb\n\nLa la la\nla la la\n",
+		"-- Song 5 of 6 --\n\nOdd\nKey: D (moved from G)\n",
+		"-- Song 6 of 6 --\n\nUnkeyed\n\nG  C  D  G\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("charts lack %q:\n%s", want, out)
+		}
+	}
+
+	// A line that can't be read stops the charts as it stops the running
+	// order.
+	out, errOut, code = charts(t, with(gigSongs, "gig.txt", lines("grace.txt Eb", "grase.txt", "fair.txt A major")))
+	if code != 1 || out != "" || !strings.Contains(errOut, "line 2: there is no song file at grase.txt") || !strings.Contains(errOut, "line 3:") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestChartsFitTheWindow(t *testing.T) {
+	files := map[string]string{
+		"long.txt": "Long\nKey: G\n\n[G]I've been thinking about the way that things have started [C]to change since you went a[G]way\n",
+		"gig.txt":  "long.txt A\n",
+	}
+	out, errOut, code := charts(t, files, "-width", "60")
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+	check(t, out, lines(
+		"-- Song 1 of 1 --",
+		"",
+		"Long",
+		"Key: A (moved from G)",
+		"",
+		"A",
+		"I've been thinking about the way that things have started",
+		"    D                         A",
+		"    to change since you went away",
+	))
+
+	// The window's own width and its styling are used as for a single chart.
+	dir := t.TempDir()
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var styled, errOut2 bytes.Buffer
+	run([]string{"-setlist", filepath.Join(dir, "gig.txt"), "-charts"}, nil, &styled, &errOut2, screen{styled: true, width: 60})
+	for _, want := range []string{"\x1b[2m-- Song 1 of 1 --\x1b[0m\n\n\x1b[1;4mLong\x1b[0m\n", "started\n    \x1b[1mD\x1b[0m"} {
+		if !strings.Contains(styled.String(), want) {
+			t.Errorf("styled charts lack %q:\n%q", want, styled.String())
+		}
+	}
 }

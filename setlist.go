@@ -19,6 +19,11 @@ type gigSong struct {
 	key     string // for the night; empty when neither the setlist nor the song says
 	seconds int
 	timed   bool // seconds is known
+
+	song  *song
+	file  string // the song file, as the setlist names it
+	asked string // the key on the setlist's line, if it has one
+	line  int    // the line of the setlist the song is on
 }
 
 type gigSet struct {
@@ -209,7 +214,7 @@ func (r *setlistReader) song(line int, e songEntry) {
 		return
 	}
 	s := parseSong(data)
-	g := gigSong{title: s.title, seconds: e.seconds, timed: e.timed}
+	g := gigSong{title: s.title, seconds: e.seconds, timed: e.timed, song: s, file: e.file, asked: e.key, line: line}
 	if g.title == "" {
 		base := filepath.Base(e.file)
 		g.title = strings.TrimSuffix(base, filepath.Ext(base))
@@ -366,11 +371,64 @@ func renderSetlist(l setlist, st style) string {
 	return b.String()
 }
 
-// showSetlist prints the running order for the setlist at path, or on
-// standard input when path is "-".
-func showSetlist(path string, stdin io.Reader, stdout, stderr io.Writer, st style) int {
+// plan works out how the song's chart is shown on the night: moved to the
+// key the setlist gives it, or as it is written when the setlist gives none.
+func (g gigSong) plan() (plan, error) {
+	if _, source := g.song.writtenKey(); source == unknown && g.asked != "" {
+		// Words alone have nothing to move, but the singer still needs to
+		// know the key.
+		return plan{keyLine: "Key: " + g.key}, nil
+	}
+	return makePlan(g.song, options{key: g.asked})
+}
+
+// renderCharts draws the chart of every song in playing order, each under a
+// line saying where in the night it comes. problems lists the songs whose
+// charts can't be drawn; notices are caveats about the ones that can.
+func renderCharts(l setlist, st style, width int) (out string, problems, notices []string) {
+	var b strings.Builder
+	said := map[string]bool{}
+	notice := func(text string) {
+		// A song played twice has the same said about it once.
+		if !said[text] {
+			said[text] = true
+			notices = append(notices, text)
+		}
+	}
+	for _, set := range l.sets {
+		for i, g := range set.songs {
+			p, err := g.plan()
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("line %d: %s: %v", g.line, g.file, err))
+				continue
+			}
+			if from, source := g.song.writtenKey(); source == guessed && g.asked != "" {
+				notice(fmt.Sprintf("segue: %s doesn't say what key the song is in; going by its chords, it's %s. If that's wrong, name the key in a \"Key:\" line near the top of the file.\n", g.file, from))
+			}
+			if text := unreadReport(g.song, g.file); text != "" {
+				notice(text)
+			}
+			place := fmt.Sprintf("Song %d of %d", i+1, len(set.songs))
+			if set.name != "" {
+				place = fmt.Sprintf("%s, song %d of %d", set.name, i+1, len(set.songs))
+			}
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString(st.faint("-- "+place+" --") + "\n\n")
+			b.WriteString(renderChart(g.song, p.keyLine, p.keys, st, width))
+		}
+	}
+	return b.String(), problems, notices
+}
+
+// showSetlist prints the running order for the setlist named by -setlist,
+// which is read from standard input when the name is "-". With -charts it
+// prints the charts of the songs instead.
+func showSetlist(opts options, stdin io.Reader, stdout, stderr io.Writer, scr screen) int {
 	var data []byte
 	var err error
+	path, st := opts.setlist, style{on: scr.styled}
 	name, dir := path, filepath.Dir(path)
 	if path == "-" {
 		name, dir = "the setlist", "."
@@ -403,10 +461,27 @@ func showSetlist(path string, stdin io.Reader, stdout, stderr io.Writer, st styl
 		fmt.Fprintf(stderr, "segue: there are no songs in %s. List each song's file on a line of its own, as in \"amazing-grace.txt Eb\".\n", name)
 		return 1
 	}
-	for _, n := range r.notices {
-		fmt.Fprintf(stderr, "segue: %s, %s\n", name, n)
+	var out string
+	if opts.charts {
+		var problems, notices []string
+		out, problems, notices = renderCharts(r.list, st, chartWidth(scr, opts))
+		if len(problems) > 0 {
+			fmt.Fprintf(stderr, "segue: can't make the charts for %s:\n", name)
+			for _, p := range problems {
+				fmt.Fprintf(stderr, "  %s\n", p)
+			}
+			return 1
+		}
+		for _, n := range notices {
+			fmt.Fprint(stderr, n)
+		}
+	} else {
+		for _, n := range r.notices {
+			fmt.Fprintf(stderr, "segue: %s, %s\n", name, n)
+		}
+		out = renderSetlist(r.list, st)
 	}
-	if _, err := io.WriteString(stdout, renderSetlist(r.list, st)); err != nil {
+	if _, err := io.WriteString(stdout, out); err != nil {
 		fmt.Fprintf(stderr, "segue: %v\n", err)
 		return 1
 	}

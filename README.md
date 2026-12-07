@@ -2,7 +2,8 @@
 
 Shows a song file as a chord chart in the terminal, with the chords over the
 words, and moves the song to another key. Given the setlist for a gig, it
-prints the running order with the time of each set.
+prints the running order with the time of each set, and the charts for the
+night with each song in its key.
 
 ```
 $ segue examples/amazing-grace.txt -key Eb
@@ -27,6 +28,7 @@ segue SONG -up 2               show it 2 semitones higher
 segue SONG -down 3             show it 3 semitones lower
 segue SONG -key Eb -save NEW   write the song file itself in the new key
 segue -setlist GIG             show the running order for a gig
+segue -setlist GIG -charts     show the chart of every song in the gig
 ```
 
 - `-key` takes names like `G`, `Eb`, `F#m`. For a song in a minor key, `-key C`
@@ -144,6 +146,42 @@ Set 2 - 4:10
 - Blank lines and lines starting with `#` are skipped.
 - If a line names a file that isn't there, or a key the song can't be in,
   segue lists every such line with its number and prints no running order.
+
+Add `-charts` for the charts of the night: every song in the setlist in
+playing order, each moved to the key the setlist gives it.
+
+```
+$ segue -setlist examples/saturday.txt -charts
+-- Set 1, song 1 of 1 --
+
+Amazing Grace
+John Newton
+Key: Eb (moved from G)
+Length: 3:30
+
+[Verse 1]
+ Eb     Eb7        Ab        Eb
+Amazing grace, how sweet the sound
+...
+
+-- Set 2, song 1 of 1 --
+
+Scarborough Fair
+Traditional
+Key: Em (moved from Am)
+...
+```
+
+- Each chart is the one `segue SONG -key KEY` shows with the setlist's key,
+  under a line saying where in the night the song comes. A song with no key
+  in the setlist is shown the way it was typed.
+- Lines are broken to fit the window as for a single chart, and `-width`
+  works the same way: `segue -setlist GIG -charts -width 60 | less` scrolls
+  through the night, and `segue -setlist GIG -charts > charts.txt` puts the
+  charts in a file.
+- Where a song file doesn't say what key it is in, segue works the key out
+  from the chords, as it does for a single chart, and tells you what it
+  assumed. A `Key:` line in the song file settles it.
 
 ## Building
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strings"
 
 	"golang.org/x/term"
 )
@@ -20,6 +21,8 @@ const usage = `segue shows a song file as a chord chart and moves it to other ke
   segue SONG -key Eb -save NEW   write the song file itself in the new key
   segue -setlist GIG             show the running order for a gig, with the
                                  key of each song and the time of each set
+  segue -setlist GIG -charts     show the chart of every song in the gig,
+                                 each in its key for the night
 
 Options:
   -key KEY     the key to move the song to, such as G, Eb or F#m
@@ -34,6 +37,8 @@ Options:
   -width N     break long lines to fit a window N letters wide; left out,
                the width of the terminal window is used
   -setlist GIG show the running order for the setlist in the file GIG
+  -charts      with -setlist, show the charts of its songs in playing order
+               instead, each moved to the key the setlist gives it
 
 A song file is plain text: lyrics with chords either in square brackets
 inside the line ("A[G]mazing [C]grace") or on a line of their own above
@@ -82,6 +87,7 @@ type options struct {
 	replace         bool
 	up, down, width int
 	setlist         string
+	charts          bool
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) int {
@@ -101,6 +107,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 	fs.IntVar(&opts.down, "down", 0, "")
 	fs.IntVar(&opts.width, "width", 0, "")
 	fs.StringVar(&opts.setlist, "setlist", "", "")
+	fs.BoolVar(&opts.charts, "charts", false, "")
 
 	// The flag package stops at the first file name; keep going so options
 	// can follow the song, as in "segue song.txt -key D".
@@ -119,13 +126,27 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 		files = append(files, rest[0])
 		rest = rest[1:]
 	}
+	// With a setlist the songs and their keys come from the setlist, so the
+	// options that pick a song's key or save it have nothing to act on.
+	other := ""
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name != "setlist" && f.Name != "charts" && f.Name != "width" && other == "" {
+			other = f.Name
+		}
+	})
 	switch {
+	case opts.width < 0:
+		return fail(2, "-width %d: the width has to be a number of letters, such as 60", opts.width)
+	case opts.charts && opts.setlist == "":
+		return fail(2, "-charts goes with -setlist GIG, and shows the chart of every song in the setlist")
 	case opts.setlist != "" && len(files) > 0:
 		return fail(2, "-setlist goes without a song file (got %q); the songs are the ones the setlist names", files)
-	case opts.setlist != "" && fs.NFlag() > 1:
-		return fail(2, "-setlist goes without other options; the key for each song is written in the setlist")
+	case opts.setlist != "" && other != "":
+		return fail(2, "-%s doesn't go with -setlist, which takes each song and its key from the setlist", other)
+	case opts.setlist != "" && opts.width != 0 && !opts.charts:
+		return fail(2, "-width goes with -charts; the running order is not broken to fit the window")
 	case opts.setlist != "":
-		return showSetlist(opts.setlist, stdin, stdout, stderr, style{on: scr.styled})
+		return showSetlist(opts, stdin, stdout, stderr, scr)
 	case len(files) == 0:
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -133,8 +154,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 		return fail(2, "give one song file at a time (got %d: %q)", len(files), files)
 	case opts.key != "" && (opts.up != 0 || opts.down != 0):
 		return fail(2, "use either -key or -up/-down, not both")
-	case opts.width < 0:
-		return fail(2, "-width %d: the width has to be a number of letters, such as 60", opts.width)
 	case opts.replace && opts.save == "":
 		return fail(2, "-replace goes with -save FILE; there is nothing to replace without it")
 	}
@@ -165,20 +184,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 	if p.notice != "" {
 		fmt.Fprintf(stderr, "segue: %s\n", p.notice)
 	}
-	if len(s.unread) > 0 {
-		fmt.Fprintln(stderr, "segue: couldn't read these as chords, so they are left as written:")
-		for i, u := range s.unread {
-			switch {
-			case i > 0 && u.line == s.unread[i-1].line:
-				fmt.Fprintf(stderr, " %s", u.text)
-			case i > 0:
-				fmt.Fprintf(stderr, "\n  line %d: %s", u.line, u.text)
-			default:
-				fmt.Fprintf(stderr, "  line %d: %s", u.line, u.text)
-			}
-		}
-		fmt.Fprintln(stderr)
-	}
+	fmt.Fprint(stderr, unreadReport(s, ""))
 
 	if opts.save != "" {
 		if err := saveFile(opts.save, rewrite(s, p.keys, p.moved), opts.replace); err != nil {
@@ -187,6 +193,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 		fmt.Fprintf(stdout, "Saved %s%s\n", opts.save, p.summary)
 		return 0
 	}
+	if _, err := io.WriteString(stdout, renderChart(s, p.keyLine, p.keys, style{on: scr.styled}, chartWidth(scr, opts))); err != nil {
+		return fail(1, "%v", err)
+	}
+	return 0
+}
+
+// chartWidth gives the longest line a chart may have: what -width asks for
+// or else what the window holds, and 0 when neither sets a limit.
+func chartWidth(scr screen, opts options) int {
 	width := scr.width
 	if opts.width > 0 {
 		width = opts.width
@@ -196,10 +211,33 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 		// soon as the last column is filled.
 		width = max(width, minWidth) - 1
 	}
-	if _, err := io.WriteString(stdout, renderChart(s, p.keyLine, p.keys, style{on: scr.styled}, width)); err != nil {
-		return fail(1, "%v", err)
+	return width
+}
+
+// unreadReport lists the brackets in a song that couldn't be read as chords,
+// or is empty when there are none. file names the song where more than one
+// is being shown.
+func unreadReport(s *song, file string) string {
+	if len(s.unread) == 0 {
+		return ""
 	}
-	return 0
+	var b strings.Builder
+	if file != "" {
+		file = " in " + file
+	}
+	fmt.Fprintf(&b, "segue: couldn't read these as chords%s, so they are left as written:\n", file)
+	for i, u := range s.unread {
+		switch {
+		case i > 0 && u.line == s.unread[i-1].line:
+			fmt.Fprintf(&b, " %s", u.text)
+		case i > 0:
+			fmt.Fprintf(&b, "\n  line %d: %s", u.line, u.text)
+		default:
+			fmt.Fprintf(&b, "  line %d: %s", u.line, u.text)
+		}
+	}
+	b.WriteByte('\n')
+	return b.String()
 }
 
 func alreadyThere(path string) string {
