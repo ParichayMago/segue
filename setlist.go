@@ -39,10 +39,16 @@ type gigSet struct {
 	// says: targeted reports whether it does.
 	target   int
 	targeted bool
+
+	// isBreak marks a break between sets, which has no songs: pause is how
+	// many seconds it lasts.
+	isBreak bool
+	pause   int
 }
 
 // songGap is the time allowed between one song and the next, in seconds,
-// when a set is measured against the time it is meant to run.
+// when a set is measured against the time it is meant to run and when the
+// clock is worked out.
 const songGap = 30
 
 // setlist is a gig: its songs in playing order, divided into sets.
@@ -50,6 +56,11 @@ type setlist struct {
 	title string
 	notes []string // date, venue and the like, from before the first set
 	sets  []gigSet
+
+	// start is when the first song starts and finish is when the gig has
+	// to be done by, where the setlist says.
+	start, finish       clockTime
+	hasStart, hasFinish bool
 }
 
 var (
@@ -125,11 +136,8 @@ func setTarget(s string) (name string, seconds int, ok bool) {
 	} else if !setHeadingRE.MatchString(name) {
 		return "", 0, false
 	}
-	if seconds, ok = parseLength(m[2]); !ok {
-		minutes, _ := strconv.Atoi(strings.TrimRightFunc(m[2], func(r rune) bool { return r < '0' || r > '9' }))
-		seconds = minutes * 60
-	}
-	return name, seconds, true
+	seconds, ok = parseDuration(m[2])
+	return name, seconds, ok
 }
 
 // songEntry is a line of the setlist read as a song: the name of its file,
@@ -174,6 +182,8 @@ type setlistReader struct {
 	// folder the first time a line names no file.
 	shelf   []shelfSong
 	shelved bool
+
+	finishLine int // the line that says when the gig has to be done by
 }
 
 // shelfSong is a file in the setlist's folder that starts with a title.
@@ -352,14 +362,18 @@ func readSetlist(data []byte, dir string) *setlistReader {
 			continue
 		}
 		first := !started
-		started = true
 		if m := bracketNoteRE.FindStringSubmatch(ln); m != nil && m[1] != "" {
+			started = true
 			r.note(m[1])
 			continue
 		}
 
 		ways := readings(ln)
 		entry, found, trouble := r.find(ways, first)
+		if !found && trouble == "" && r.timing(i+1, ln) {
+			continue
+		}
+		started = true
 		if name, seconds, ok := setTarget(ln); ok && !found && trouble == "" {
 			r.list.sets = append(r.list.sets, gigSet{name: name, target: seconds, targeted: true})
 			continue
@@ -469,7 +483,7 @@ func (r *setlistReader) song(line int, e songEntry) {
 			r.notice(line, "can't read the length %q that %s gives, so the song isn't counted in the time; write it like 3:40", s.lengthText, e.file)
 		}
 	}
-	if len(r.list.sets) == 0 {
+	if n := len(r.list.sets); n == 0 || r.list.sets[n-1].isBreak {
 		r.list.sets = append(r.list.sets, gigSet{})
 	}
 	last := &r.list.sets[len(r.list.sets)-1]
@@ -536,6 +550,9 @@ func (g gigSet) total() (seconds, untimed int) {
 // or under that is. With a song left out there is no saying, so the heading
 // only repeats what the set is meant to run.
 func (g gigSet) heading() string {
+	if g.isBreak {
+		return g.name + " - " + formatLength(g.pause)
+	}
 	name := g.name
 	if name == "" {
 		name = "Set"
@@ -587,6 +604,12 @@ const unknownMark = "?"
 // its songs numbered, with the key and the length of each in columns that
 // line up down the whole gig. The setlist's notes stand where it has them,
 // without a number, under the titles.
+//
+// When the setlist says when the gig starts, a column in front gives the
+// time on the clock at which each song starts, and each set closes with the
+// time it ends. A song with no length leaves the clock unknown from there
+// on. When the setlist also says when the gig has to be done by, a last line
+// says how that turns out.
 func renderSetlist(l setlist, st style) string {
 	pad := func(s string, width int) string {
 		return strings.Repeat(" ", max(width-utf8.RuneCountInString(s), 0))
@@ -603,14 +626,37 @@ func renderSetlist(l setlist, st style) string {
 		}
 		return formatLength(s.seconds)
 	}
-	var numW, titleW, keyW, lengthW int
-	for _, set := range l.sets {
+	tt := l.timetable()
+	clock := func(seconds int) string {
+		switch {
+		case !l.hasStart:
+			return ""
+		case seconds < 0:
+			return unknownMark
+		}
+		return l.start.after(seconds)
+	}
+	var clockW, numW, titleW, keyW, lengthW, untimed int
+	for i, set := range l.sets {
 		numW = max(numW, len(strconv.Itoa(len(set.songs))))
-		for _, s := range set.songs {
+		clockW = max(clockW, len(clock(tt.ends[i])))
+		for j, s := range set.songs {
+			clockW = max(clockW, len(clock(tt.starts[i][j])))
 			titleW = max(titleW, utf8.RuneCountInString(s.title))
 			keyW = max(keyW, utf8.RuneCountInString(keyOf(s)))
 			lengthW = max(lengthW, len(lengthOf(s)))
+			if !s.timed {
+				untimed++
+			}
 		}
+	}
+	// lead starts a line under a set: the clock's column, when there is
+	// one, and the column of the songs' numbers.
+	lead := func(clock, num string) string {
+		if l.hasStart {
+			clock = pad(clock, clockW) + clock + "  "
+		}
+		return "  " + clock + pad(num, numW) + num + "  "
 	}
 
 	var b strings.Builder
@@ -620,23 +666,44 @@ func renderSetlist(l setlist, st style) string {
 	for _, n := range l.notes {
 		b.WriteString(n + "\n")
 	}
-	for _, set := range l.sets {
+	for i, set := range l.sets {
 		if b.Len() > 0 {
 			b.WriteByte('\n')
 		}
 		b.WriteString(st.section(set.heading()) + "\n")
 		notes := func(notes []string) {
 			for _, n := range notes {
-				b.WriteString("  " + pad("", numW) + "  " + st.faint(n) + "\n")
+				b.WriteString(lead("", "") + st.faint(n) + "\n")
 			}
 		}
 		notes(set.notes)
-		for i, s := range set.songs {
-			num, key, length := strconv.Itoa(i+1), keyOf(s), lengthOf(s)
-			b.WriteString("  " + pad(num, numW) + num + "  " + s.title + pad(s.title, titleW) +
+		for j, s := range set.songs {
+			key, length := keyOf(s), lengthOf(s)
+			b.WriteString(lead(clock(tt.starts[i][j]), strconv.Itoa(j+1)) + s.title + pad(s.title, titleW) +
 				"  " + st.chord(key) + pad(key, keyW) + "  " + pad(length, lengthW) + length + "\n")
 			notes(s.notes)
 		}
+		if l.hasStart && len(set.songs) > 0 {
+			b.WriteString(lead(clock(tt.ends[i]), "") + "ends\n")
+		}
+	}
+	if l.hasStart && l.hasFinish {
+		limit := l.start.until(l.finish)
+		by := l.start.after(limit)
+		var text string
+		switch {
+		case tt.done < 0 && untimed == 1:
+			text = "No telling whether the night is done by " + by + ": 1 song has no length"
+		case tt.done < 0:
+			text = "No telling whether the night is done by " + by + ": " + strconv.Itoa(untimed) + " songs have no length"
+		case tt.done > limit:
+			text = "Done at " + clock(tt.done) + ", " + formatLength(tt.done-limit) + " after " + by
+		case tt.done < limit:
+			text = "Done at " + clock(tt.done) + ", " + formatLength(limit-tt.done) + " before " + by
+		default:
+			text = "Done at " + by + ", right on time"
+		}
+		b.WriteString("\n" + st.section(text) + "\n")
 	}
 	return b.String()
 }
@@ -685,7 +752,11 @@ func renderCharts(l setlist, st style, width int) (out string, problems, notices
 		r.text(n, func(s string) string { return s })
 	}
 	for _, set := range l.sets {
-		if len(set.songs) == 0 && len(set.notes) > 0 {
+		switch {
+		case set.isBreak:
+			place(set.heading())
+			notes(set.notes)
+		case len(set.songs) == 0 && len(set.notes) > 0:
 			place(set.name)
 			notes(set.notes)
 		}
@@ -777,6 +848,9 @@ func showSetlist(opts options, stdin io.Reader, stdout, stderr io.Writer, scr sc
 	} else {
 		for _, n := range r.notices {
 			fmt.Fprintf(stderr, "segue: %s, %s\n", name, n)
+		}
+		if r.list.hasFinish && !r.list.hasStart {
+			fmt.Fprintf(stderr, "segue: %s, line %d: no telling when the gig is done without when it starts; add a line such as \"On at 9:15\"\n", name, r.finishLine)
 		}
 		out = renderSetlist(r.list, st)
 	}

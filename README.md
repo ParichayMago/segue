@@ -106,9 +106,13 @@ with the key it is in that night, and any notes between them. This is [examples/
 
 ```
 Saturday at the Crown
+On at 9:15
+Done by 11:30
 
 Set 1  45:00
 Amazing Grace          Eb
+
+Break 20 min
 
 Set 2  45:00
 Jo swaps to mandolin
@@ -120,11 +124,17 @@ $ segue -setlist examples/saturday.txt
 Saturday at the Crown
 
 Set 1 - 3:30: 41:30 under 45:00
-  1  Amazing Grace     Eb  3:30
+  9:15  1  Amazing Grace     Eb  3:30
+  9:18     ends
+
+Break - 20:00
 
 Set 2 - 4:10: 40:50 under 45:00
-     Jo swaps to mandolin
-  1  Scarborough Fair  Em  4:10
+           Jo swaps to mandolin
+  9:38  1  Scarborough Fair  Em  4:10
+  9:42     ends
+
+Done at 9:42, 1:47:20 before 11:30
 ```
 
 - Each song is a line naming the song, then the key for the night, then the
@@ -150,7 +160,22 @@ Set 2 - 4:10: 40:50 under 45:00
   `Set 1 - 46:01, 51:01 with gaps: 6:01 over 45:00`. Here 46:01 is the songs
   alone, and 51:01 adds the ten gaps between eleven songs. A set with no
   time after its name is shown as the songs alone.
-- A `?` stands where nothing gives a song's key or its length. A set with
+- `On at 9:15` says when the first song starts. Each song then has the time
+  on the clock at which it starts in front of it, and each set closes with
+  the time it ends. Half a minute is allowed between each song and the
+  next, as above. The time can be written `9:15`, `9.15pm` or `21:15`, and
+  the line `Start: 9:15` or `Starts at 9:15`; the clock is shown the way
+  the start is written, twelve-hour or twenty-four.
+- `Break 20 min` on a line between two sets is a break, and the set after
+  it starts that much later. `Interval: 20:00` and `20 minute break` say
+  the same. Two sets with no break between them, such as the last set and
+  the encore, follow on with the half minute between songs.
+- `Done by 11:30` says when the gig has to be over, and the last line of
+  the running order says how long before or after that the last song ends:
+  `Done at 11:15, 14:20 before 11:30`. `Curfew 11:30` and `Finish: 11:30`
+  say the same.
+- A `?` stands where nothing gives a song's key or its length. The clock
+  can't be told past a song with no length, so it shows `?` from there on. A set with
   such songs says how many its time leaves out:
   `Set 2 - 41:20 and 1 song with no length`. It can't be said how far over
   or under such a set is, so its line only repeats what it is meant to run.
@@ -180,7 +205,8 @@ Set 2 - 4:10: 40:50 under 45:00
   mistyped more badly than that can't be told from a note and shows as one,
   so check the running order has every song. In the same way, a line that
   starts like `Set 2` and goes on to something that isn't a time counts as
-  a mistake.
+  a mistake, and so does one that starts like `On at`, `Done by` or `Break`
+  and goes on to a figure that can't be read (`Break 20`).
 
 Add `-charts` for the charts of the night: every song in the setlist in
 playing order, each moved to the key the setlist gives it.
@@ -201,6 +227,8 @@ Length: 3:30
 Amazing grace, how sweet the sound
 ...
 
+-- Break - 20:00 --
+
 -- Set 2, song 1 of 1 --
 
 (Jo swaps to mandolin)
@@ -217,6 +245,8 @@ Key: Em (moved from Am)
 - A note is shown in round brackets after the chart of the song it follows,
   so it is the last thing on screen as that song ends. A note before the
   first song of a set comes under that song's line instead.
+- A break has a line of its own between the charts. The times on the clock
+  are left to the running order.
 - Lines are broken to fit the window as for a single chart, and `-width`
   works the same way: `segue -setlist GIG -charts -width 60 | less` scrolls
   through the night, and `segue -setlist GIG -charts > charts.txt` puts the

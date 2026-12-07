@@ -286,11 +286,17 @@ func TestExampleSetlist(t *testing.T) {
 		"Saturday at the Crown",
 		"",
 		"Set 1 - 3:30: 41:30 under 45:00",
-		"  1  Amazing Grace     Eb  3:30",
+		"  9:15  1  Amazing Grace     Eb  3:30",
+		"  9:18     ends",
+		"",
+		"Break - 20:00",
 		"",
 		"Set 2 - 4:10: 40:50 under 45:00",
-		"     Jo swaps to mandolin",
-		"  1  Scarborough Fair  Em  4:10",
+		"           Jo swaps to mandolin",
+		"  9:38  1  Scarborough Fair  Em  4:10",
+		"  9:42     ends",
+		"",
+		"Done at 9:42, 1:47:20 before 11:30",
 	))
 }
 
@@ -685,18 +691,18 @@ func TestWhatCountsAsANote(t *testing.T) {
 
 	var out, errOut2 bytes.Buffer
 	dir := t.TempDir()
-	for name, text := range with(gigSongs, "gig.txt", lines("The Crown", "on at 9", "Set 1", "grace.txt", "straight in")) {
+	for name, text := range with(gigSongs, "gig.txt", lines("The Crown", "doors at 8", "Set 1", "grace.txt", "straight in")) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	run([]string{"-setlist", filepath.Join(dir, "gig.txt")}, nil, &out, &errOut2, screen{styled: true})
-	if want := "\x1b[1;4mThe Crown\x1b[0m\non at 9\n\n"; !strings.HasPrefix(out.String(), want) || !strings.HasSuffix(out.String(), "3:30\n     \x1b[2mstraight in\x1b[0m\n") {
+	if want := "\x1b[1;4mThe Crown\x1b[0m\ndoors at 8\n\n"; !strings.HasPrefix(out.String(), want) || !strings.HasSuffix(out.String(), "3:30\n     \x1b[2mstraight in\x1b[0m\n") {
 		t.Errorf("styled running order: %q", out.String())
 	}
 	out.Reset()
 	run([]string{"-setlist", filepath.Join(dir, "gig.txt"), "-charts"}, nil, &out, &errOut2, screen{styled: true})
-	if want := "\x1b[1;4mThe Crown\x1b[0m\non at 9\n\n\x1b[2m-- Set 1, song 1 of 1 --\x1b[0m\n"; !strings.HasPrefix(out.String(), want) || !strings.HasSuffix(out.String(), "\n\n\x1b[2m(straight in)\x1b[0m\n") {
+	if want := "\x1b[1;4mThe Crown\x1b[0m\ndoors at 8\n\n\x1b[2m-- Set 1, song 1 of 1 --\x1b[0m\n"; !strings.HasPrefix(out.String(), want) || !strings.HasSuffix(out.String(), "\n\n\x1b[2m(straight in)\x1b[0m\n") {
 		t.Errorf("styled charts: %q", out.String())
 	}
 }
@@ -963,6 +969,206 @@ func TestPlainNameAndEditDistance(t *testing.T) {
 	} {
 		if got := editDistance([]rune(tt.a), []rune(tt.b)); got != tt.want {
 			t.Errorf("editDistance(%q, %q) = %d, want %d", tt.a, tt.b, got, tt.want)
+		}
+	}
+}
+
+func TestClockTimes(t *testing.T) {
+	night := func(top ...string) string {
+		return lines(append(top,
+			"Set 1",
+			"grace.txt",
+			"Jo swaps to mandolin",
+			"fair.txt",
+			"Break 5 min",
+			"raffle",
+			"Set 2",
+			"wagon wheel.txt",
+			"Encore",
+			"blues in a",
+		)...)
+	}
+	// Half a minute goes between songs, the encore's first included, but
+	// not round a break.
+	check(t, runningOrder(t, with(gigSongs, "gig.txt", night("The Crown", "On at 9:15", "Done by 9:45"))), lines(
+		"The Crown",
+		"",
+		"Set 1 - 7:40",
+		"  9:15  1  Amazing Grace     G    3:30",
+		"           Jo swaps to mandolin",
+		"  9:19  2  Scarborough Fair  Am   4:10",
+		"  9:23     ends",
+		"",
+		"Break - 5:00",
+		"           raffle",
+		"",
+		"Set 2 - 4:12",
+		"  9:28  1  Wagon Wheel       A    4:12",
+		"  9:32     ends",
+		"",
+		"Encore - 12:05",
+		"  9:32  1  blues in a        A   12:05",
+		"  9:44     ends",
+		"",
+		"Done at 9:44, 0:03 before 9:45",
+	))
+
+	// The last line, for a night that runs over, one that ends on the dot
+	// and one with no time to be done by.
+	lastLine := func(files map[string]string) string {
+		out := strings.Split(strings.TrimSuffix(runningOrder(t, files), "\n"), "\n")
+		return out[len(out)-1]
+	}
+	for _, tt := range []struct {
+		top  []string
+		want string
+	}{
+		{[]string{"on at 9:15", "curfew 9:40"}, "Done at 9:44, 4:57 after 9:40"},
+		{[]string{"Start: 9.15pm", "Finish: 10pm"}, "Done at 9:44, 15:03 before 10:00"},
+		{[]string{"We're on at 21:15", "Off stage by 21:30"}, "Done at 21:44, 14:57 after 21:30"},
+		{[]string{"Starts at 11:50pm", "Ends at 12:30am"}, "Done at 12:19, 10:03 before 12:30"},
+		{[]string{"On stage at 23:50", "done by 0:15"}, "Done at 0:19, 4:57 after 0:15"},
+		{[]string{"On at 9:15"}, "  9:44     ends"},
+	} {
+		if got := lastLine(with(gigSongs, "gig.txt", night(tt.top...))); got != tt.want {
+			t.Errorf("%q: last line %q, want %q", tt.top, got, tt.want)
+		}
+	}
+	if got := lastLine(with(gigSongs, "gig.txt", lines("On at 12:56", "Done by 1", "grace.txt 4:00"))); got != "Done at 1:00, right on time" {
+		t.Errorf("last line %q", got)
+	}
+
+	// Without a start there is no clock, and the break is still shown.
+	out, errOut, code := gig(t, with(gigSongs, "gig.txt", night("Done by 11:30")))
+	if code != 0 || strings.Contains(out, "ends") || strings.Contains(out, "Done") || !strings.Contains(out, "\nBreak - 5:00\n     raffle\n\nSet 2 - 4:12\n  1  Wagon Wheel ") {
+		t.Errorf("code %d, running order:\n%s", code, out)
+	}
+	if want := "segue: gig.txt, line 1: no telling when the gig is done without when it starts; add a line such as \"On at 9:15\"\n"; errOut != want {
+		t.Errorf("stderr %q, want %q", errOut, want)
+	}
+
+	// The charts mark the break and leave the clock out.
+	out, _, code = charts(t, with(gigSongs, "gig.txt", night("On at 9:15", "Done by 9:45")))
+	if code != 0 || !strings.Contains(out, "\nAre you going\n\n-- Break - 5:00 --\n\n(raffle)\n\n-- Set 2, song 1 of 1 --\n") || strings.Contains(out, "9:15") || strings.Contains(out, "Done") {
+		t.Errorf("code %d, charts:\n%s", code, out)
+	}
+}
+
+func TestClockStopsAtASongWithNoLength(t *testing.T) {
+	files := with(gigSongs,
+		"nolength.txt", "No Length\nKey: D\n\n[D]La [G]la\n",
+		"gig.txt", lines("On at 9:55", "Done by 11", "grace.txt", "nolength.txt", "fair.txt", "20 minute break", "grace.txt", "nolength.txt"))
+	check(t, runningOrder(t, files), lines(
+		"Set - 7:40 and 1 song with no length",
+		"  9:55  1  Amazing Grace     G   3:30",
+		"  9:59  2  No Length         D      ?",
+		"     ?  3  Scarborough Fair  Am  4:10",
+		"     ?     ends",
+		"",
+		"Break - 20:00",
+		"",
+		// Songs after a break with no heading make a set of their own.
+		"Set - 3:30 and 1 song with no length",
+		"     ?  1  Amazing Grace     G   3:30",
+		"     ?  2  No Length         D      ?",
+		"     ?     ends",
+		"",
+		"No telling whether the night is done by 11:00: 2 songs have no length",
+	))
+	files["gig.txt"] = lines("On at 9:55", "Done by 11", "grace.txt", "nolength.txt")
+	if out := runningOrder(t, files); !strings.HasSuffix(out, "\nNo telling whether the night is done by 11:00: 1 song has no length\n") {
+		t.Errorf("running order:\n%s", out)
+	}
+}
+
+func TestLinesThatSetTheClock(t *testing.T) {
+	// Lines that only look like them stay notes.
+	check(t, runningOrder(t, with(gigSongs, "gig.txt", lines(
+		"The Crown", "Doors: 7:30", "Start with the lights down", "End on a big chord", "Break a leg",
+		"grace.txt", "16 bar break", "no break", "back on at 10:15", "(Break 20)", "Interval:", "raffle",
+	))), lines(
+		"The Crown",
+		"Doors: 7:30",
+		"Start with the lights down",
+		"End on a big chord",
+		"Break a leg",
+		"",
+		"Set - 3:30",
+		"  1  Amazing Grace  G  3:30",
+		"     16 bar break",
+		"     no break",
+		"     back on at 10:15",
+		"     Break 20",
+		"",
+		"Interval - no songs",
+		"     raffle",
+	))
+
+	// A line that sets the clock comes before the gig's name as well as
+	// after it, and a break is written several ways.
+	out := runningOrder(t, with(gigSongs, "gig.txt", lines(
+		"On at 9", "The Crown", "grace.txt", "Break 20 min", "grace.txt", "Interval: 15:00", "grace.txt", "break (10 minutes)", "grace.txt", "5m intermission", "grace.txt",
+	)))
+	for _, want := range []string{"The Crown\n\nSet - 3:30\n   9:00  1  ", "\nBreak - 20:00\n", "\nInterval - 15:00\n", "\nBreak - 10:00\n", "\nIntermission - 5:00\n", "\n  10:07     ends\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("running order lacks %q:\n%s", want, out)
+		}
+	}
+
+	_, errOut, code := gig(t, with(gigSongs, "gig.txt", lines(
+		"On at 9:15", "Done by 11:30", "grace.txt", "On at 10:30", "Break 20", "Done by 12", "on at 9:75", "curfew 25:00", "Interval - 20 mins or so",
+	)))
+	if code != 1 {
+		t.Fatalf("code %d", code)
+	}
+	const note = "; a note that starts like this goes in round brackets"
+	check(t, errOut, lines(
+		"segue: can't make a running order from gig.txt:",
+		`  line 4: the gig already starts at 9:15. Only the first set is given a start; a break before the next goes on a line such as "Break 20 min"`,
+		`  line 5: can't tell how long the break is from "20". It goes like "Break 20 min" or "Break 20:00"`+note,
+		"  line 6: the gig already has a time to be done by",
+		`  line 7: can't tell what time "9:75" is. When the gig starts goes like "On at 9:15"`+note,
+		`  line 8: can't tell what time "25:00" is. When the gig has to be done goes like "Done by 11:30"`+note,
+		`  line 9: can't tell how long the interval is from "20 mins or so". It goes like "Break 20 min" or "Break 20:00"`+note,
+	))
+}
+
+func TestParseClock(t *testing.T) {
+	for _, tt := range []struct {
+		text string
+		want clockTime
+		ok   bool
+	}{
+		{"9:15", clockTime{minutes: 555}, true},
+		{"9", clockTime{minutes: 540}, true},
+		{"12:30", clockTime{minutes: 750}, true},
+		{"9.15pm", clockTime{minutes: 1275, sure: true}, true},
+		{"9 PM", clockTime{minutes: 1260, sure: true}, true},
+		{"12:30am", clockTime{minutes: 30, sure: true}, true},
+		{"12 p.m.", clockTime{minutes: 720, sure: true}, true},
+		{"21:15", clockTime{minutes: 1275, sure: true, day24: true}, true},
+		{"0:15", clockTime{minutes: 15, sure: true, day24: true}, true},
+		{"9:75", clockTime{}, false},
+		{"24:00", clockTime{}, false},
+		{"13pm", clockTime{}, false},
+		{"9:5", clockTime{}, false},
+		{"nine", clockTime{}, false},
+	} {
+		if got, ok := parseClock(tt.text); got != tt.want || ok != tt.ok {
+			t.Errorf("parseClock(%q) = %+v, %v; want %+v, %v", tt.text, got, ok, tt.want, tt.ok)
+		}
+	}
+	for _, tt := range []struct {
+		from, to string
+		minutes  int
+	}{
+		{"9:15", "11:30", 135}, {"11:00", "1:00", 120}, {"9:15", "23:30", 135}, {"9:15pm", "12:30am", 195},
+		{"21:15", "0:30", 195}, {"9am", "9pm", 720}, {"9:15", "9:00", 705},
+	} {
+		from, _ := parseClock(tt.from)
+		to, _ := parseClock(tt.to)
+		if got := from.until(to); got != tt.minutes*60 {
+			t.Errorf("%s until %s = %d minutes, want %d", tt.from, tt.to, got/60, tt.minutes)
 		}
 	}
 }
