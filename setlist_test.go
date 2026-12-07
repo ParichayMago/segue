@@ -206,11 +206,11 @@ func TestSetlistLinesThatCannotBeRead(t *testing.T) {
 		t.Errorf("code %d, stdout %q", code, out)
 	}
 	song := func(file string) string {
-		return `. A song's line is the file, then the key, then the length, as in "` + file + ` Eb 3:40"; a note that starts with a file's name goes in round brackets`
+		return `. A song's line is the song, then the key, then the length, as in "` + file + ` Eb 3:40"; a note that starts with a song's name goes in round brackets`
 	}
 	check(t, errOut, lines(
 		"segue: can't make a running order from gig.txt:",
-		"  line 3: there is no song file at grase.txt. If the line is a note, put it in round brackets",
+		`  line 3: there is no song called "grase.txt"; the nearest is grace.txt. If the line is a note, put it in round brackets`,
 		`  line 6: can't tell what "H" is after grace.txt`+song("grace.txt"),
 		`  line 7: can't tell what "Em 4:10 loud" is after fair.txt`+song("fair.txt"),
 		`  line 8: can't tell what "G" is after wagon wheel.txt`+song("wagon wheel.txt"),
@@ -219,7 +219,7 @@ func TestSetlistLinesThatCannotBeRead(t *testing.T) {
 
 	// A mistyped first line is not passed off as the gig's name.
 	_, errOut, code = gig(t, with(gigSongs, "gig.txt", lines("grase.txt Eb", "grace.txt")))
-	if code != 1 || !strings.Contains(errOut, "line 1: there is no song file at grase.txt") {
+	if code != 1 || !strings.Contains(errOut, `line 1: there is no song called "grase.txt"; the nearest is grace.txt`) {
 		t.Errorf("mistyped first song: code %d, stderr %q", code, errOut)
 	}
 
@@ -491,7 +491,7 @@ func TestChartsSayWhatTheyAreUnsureOf(t *testing.T) {
 	// A line that can't be read stops the charts as it stops the running
 	// order.
 	out, errOut, code = charts(t, with(gigSongs, "gig.txt", lines("grace.txt Eb", "grase.txt", "fair.txt A major")))
-	if code != 1 || out != "" || !strings.Contains(errOut, "line 2: there is no song file at grase.txt") || !strings.Contains(errOut, "line 3:") {
+	if code != 1 || out != "" || !strings.Contains(errOut, `line 2: there is no song called "grase.txt"`) || !strings.Contains(errOut, "line 3:") {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
@@ -652,12 +652,13 @@ func TestNotesBetweenTheCharts(t *testing.T) {
 func TestWhatCountsAsANote(t *testing.T) {
 	// A line that reads like a song gone wrong is not passed off as a note:
 	// that would drop the song from the night without a word.
-	_, errOut, code := gig(t, with(gigSongs, "gig.txt", lines("Set 1", "grace.txt", "fair.text Em", "grace.txt again if there is time", "more at www.example.com")))
+	_, errOut, code := gig(t, with(gigSongs, "gig.txt", lines("Set 1", "grace.txt", "fair.text Em", "grace.txt again if there is time", "more at www.example.com", "encore.text")))
 	if code != 1 {
 		t.Fatalf("code %d", code)
 	}
 	for _, want := range []string{
-		"line 3: there is no song file at fair.text. If the line is a note, put it in round brackets",
+		`line 3: there is no song called "fair.text"; the nearest is fair.txt. If the line is a note, put it in round brackets`,
+		"line 6: there is no song file at encore.text. If the line is a note, put it in round brackets",
 		`line 4: can't tell what "again if there is time" is after grace.txt.`,
 		"line 5: there is no song file at more at www.example.com. If the line is a note",
 	} {
@@ -815,6 +816,153 @@ func TestSetTarget(t *testing.T) {
 		name, seconds, ok := setTarget(tt.line)
 		if name != tt.name || seconds != tt.seconds || ok != tt.ok {
 			t.Errorf("setTarget(%q) = %q, %d, %v; want %q, %d, %v", tt.line, name, seconds, ok, tt.name, tt.seconds, tt.ok)
+		}
+	}
+}
+
+var titledSongs = map[string]string{
+	"grace.txt":        gigSongs["grace.txt"],
+	"fair.txt":         gigSongs["fair.txt"],
+	"wagon wheel.txt":  gigSongs["wagon wheel.txt"],
+	"harbour-road.txt": "Harbour Road\nThe Band\nKey: G\nLength: 4:00\n\n[G]Down the [C]harbour [D]road\n",
+	"dont.txt":         "Don't Stop\nKey: E\nLength: 2:00\n\n[E]Don't [A]stop\n",
+	"blues.txt":        "Blues in A\nKey: A\nLength: 5:00\n\n[A7]Woke up [D7]this morning\n",
+	"unkeyed.txt":      "Unkeyed\n\n[G]La [C]la [D]la [G]la\n",
+	"words.txt":        "Just Words\n\nLa la la\nla la la\n",
+	// Last month's setlist for the same place starts with the same line.
+	"old-gig.txt": "The Crown\n\nSet 1\ngrace.txt\n",
+}
+
+func TestSongsNamedByTitle(t *testing.T) {
+	files := with(titledSongs, "gig.txt", lines(
+		"The Crown",
+		"",
+		"Set 1",
+		"Harbour Road A",
+		"harbour  road",
+		"AMAZING GRACE   Eb  5:00",
+		"dont stop",
+		"Wagon Wheel",
+		"Scarborough Fair 3:59 e",
+		// A title can end in what looks like a key.
+		"Blues in A",
+		"Blues in A E",
+		"grace.txt",
+		"words.txt",
+	))
+	check(t, runningOrder(t, files), lines(
+		"The Crown",
+		"",
+		"Set 1 - 36:41 and 1 song with no length",
+		"   1  Harbour Road      A   4:00",
+		"   2  Harbour Road      G   4:00",
+		"   3  Amazing Grace     Eb  5:00",
+		"   4  Don't Stop        E   2:00",
+		"   5  Wagon Wheel       A   4:12",
+		"   6  Scarborough Fair  Em  3:59",
+		"   7  Blues in A        A   5:00",
+		"   8  Blues in A        E   5:00",
+		"   9  Amazing Grace     G   3:30",
+		"  10  Just Words        ?      ?",
+	))
+
+	out, errOut, code := charts(t, with(titledSongs, "gig.txt", lines("Harbour Road A", "Unkeyed E")))
+	if code != 0 || !strings.HasPrefix(out, "-- Song 1 of 2 --\n\nHarbour Road\nThe Band\nKey: A (moved from G)\nLength: 4:00\n\nA        D       E\nDown the harbour road\n") {
+		t.Errorf("code %d, charts:\n%s", code, out)
+	}
+	// What is said about a song names its file.
+	if !strings.HasPrefix(errOut, "segue: unkeyed.txt doesn't say what key the song is in;") {
+		t.Errorf("stderr %q", errOut)
+	}
+
+	// A setlist on standard input finds titles in the current folder.
+	dir := t.TempDir()
+	for name, text := range titledSongs {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-setlist", "-"}, strings.NewReader("Harbour Road A\n"), &stdout, &stderr, screen{}); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, stderr.String())
+	}
+	check(t, stdout.String(), lines("Set - 4:00", "  1  Harbour Road  A  4:00"))
+}
+
+func TestTitlesThatCannotBeGoneBy(t *testing.T) {
+	files := with(titledSongs,
+		"harbour-road in A.txt", "Harbour Road\nKey: A\n\n[A]Down the [D]harbour [E]road\n",
+		"gig.txt", lines(
+			"The Crown",
+			"Set 1",
+			"Harbor Road A",
+			"Blues in A Am7",
+			"Amazing Grace again if there is time",
+			"Just Words G",
+			"Jsut Words",
+			"Harbour Road A",
+			"blues E",
+			"Dont Stop Now",
+			// Notes all the same.
+			"(Amazing Grace again if there is time)",
+			"Jo swaps to mandolin",
+			"stop for the raffle",
+		))
+	out, errOut, code := gig(t, files)
+	if code != 1 || out != "" {
+		t.Errorf("code %d, stdout %q", code, out)
+	}
+	song := func(name string) string {
+		return `. A song's line is the song, then the key, then the length, as in "` + name + ` Eb 3:40"; a note that starts with a song's name goes in round brackets`
+	}
+	const note = ". If the line is a note, put it in round brackets"
+	check(t, errOut, lines(
+		"segue: can't make a running order from gig.txt:",
+		`  line 3: there is no song called "Harbor Road"; the nearest is Harbour Road`+note,
+		`  line 4: can't tell what "Am7" is after Blues in A`+song("Blues in A"),
+		`  line 5: can't tell what "again if there is time" is after Amazing Grace`+song("Amazing Grace"),
+		`  line 6: "Just Words" is the title of words.txt, but with no chords in that file there is no telling it is a song. Name it by its file; if the line is a note, put it in round brackets`,
+		`  line 7: there is no song called "Jsut Words"; the nearest is Just Words`+note,
+		`  line 8: "Harbour Road" is the title of 2 song files here: harbour-road in A.txt, harbour-road.txt. Name the one you mean by its file`,
+		`  line 9: there is no song called "blues"; the nearest is blues.txt`+note,
+		`  line 10: can't tell what "Now" is after Dont Stop`+song("Dont Stop"),
+	))
+
+	// The gig's own name is not taken for a song because an older setlist
+	// in the folder starts with the same line, though a song's title would
+	// be: there the song is what was meant.
+	check(t, runningOrder(t, with(titledSongs, "gig.txt", lines("The Crown", "Harbour Road"))), lines(
+		"The Crown",
+		"",
+		"Set - 4:00",
+		"  1  Harbour Road  G  4:00",
+	))
+}
+
+func TestPlainNameAndEditDistance(t *testing.T) {
+	for _, tt := range []struct{ name, want string }{
+		{"Harbour Road", "harbour road"},
+		{"  HARBOUR \t road ", "harbour road"},
+		{"Don't Stop", "dont stop"},
+		{"Don’t Stop!", "dont stop"},
+		{"Blues in C#", "blues in c#"},
+		{"harbour-road.txt", "harbourroadtxt"},
+		{"...", ""},
+	} {
+		if got := plainName(tt.name); got != tt.want {
+			t.Errorf("plainName(%q) = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	for _, tt := range []struct {
+		a, b string
+		want int
+	}{
+		{"", "", 0}, {"abc", "abc", 0}, {"", "abc", 3}, {"harbor road", "harbour road", 1},
+		{"kitten", "sitting", 3}, {"jsut words", "just words", 2}, {"grace", "grase", 1},
+	} {
+		if got := editDistance([]rune(tt.a), []rune(tt.b)); got != tt.want {
+			t.Errorf("editDistance(%q, %q) = %d, want %d", tt.a, tt.b, got, tt.want)
 		}
 	}
 }

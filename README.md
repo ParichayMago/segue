@@ -108,7 +108,7 @@ with the key it is in that night, and any notes between them. This is [examples/
 Saturday at the Crown
 
 Set 1  45:00
-amazing-grace.txt      Eb
+Amazing Grace          Eb
 
 Set 2  45:00
 Jo swaps to mandolin
@@ -127,9 +127,16 @@ Set 2 - 4:10: 40:50 under 45:00
   1  Scarborough Fair  Em  4:10
 ```
 
-- Each song is a line naming its song file, then the key for the night, then
-  the length, with spaces between. The key and the length can both be left
-  out. Song files are looked for in the folder the setlist is in.
+- Each song is a line naming the song, then the key for the night, then the
+  length, with spaces between. The key and the length can both be left out.
+- A song is named by its title, as its song file gives it, or by its file:
+  `Amazing Grace Eb` or `amazing-grace.txt Eb`. Capitals, punctuation and
+  spacing in a title don't matter, so `amazing grace` will do. Song files
+  are looked for in the folder the setlist is in.
+- Two cases need the file's name. When two song files have the same title,
+  as after saving a copy in another key, segue asks which you mean. And a
+  song file with words only, no chords, can't be named by its title, since
+  nothing tells it from a page of notes.
 - The key is read the way `-key` reads it: `C` for a song in a minor key
   means C minor, and `A#` comes out as Bb. With no key on the line, the song
   is listed in the key its file says it is in.
@@ -163,11 +170,14 @@ Set 2 - 4:10: 40:50 under 45:00
   reminder to yourself that shouldn't be shown.
 - If a line names a file that isn't there, or a key the song can't be in,
   segue lists every such line with its number and prints no running order.
-- So that a mistyped song isn't passed off as a note, a line that ends like
-  a file name (`grase.txt Eb`) or starts with the name of a song file counts
-  as a mistake. A note like that goes in round brackets, which make a note
-  of anything: `(amazing-grace.txt again if there's time)`. A mistyped name
-  with no ending such as `.txt` can't be told from a note and shows as one,
+- So that a mistyped song isn't passed off as a note, three kinds of line
+  count as a mistake: one that starts with a song's title or file name and
+  goes on to something that isn't a key or a length; one that is a letter or
+  two away from a song's title or file name (`Amazing Grase Eb`), for which
+  segue names the song it takes you to mean; and one that ends like a file
+  name (`encore.text`). A note like that goes in round brackets, which make
+  a note of anything: `(Amazing Grace again if there's time)`. A title
+  mistyped more badly than that can't be told from a note and shows as one,
   so check the running order has every song. In the same way, a line that
   starts like `Set 2` and goes on to something that isn't a time counts as
   a mistake.

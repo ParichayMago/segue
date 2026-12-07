@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -167,6 +169,164 @@ type setlistReader struct {
 	list     setlist
 	problems []string // lines to put right before there can be a running order
 	notices  []string
+
+	// shelf is the songs in dir that can be named by title, read from the
+	// folder the first time a line names no file.
+	shelf   []shelfSong
+	shelved bool
+}
+
+// shelfSong is a file in the setlist's folder that starts with a title.
+type shelfSong struct {
+	file  string
+	title string
+	plain string // the title as plainName gives it
+
+	// chords reports whether the file has chords in it. One without may be
+	// a song with words only, but may as well be another setlist kept in
+	// the folder or a page of notes, which also start with a line that
+	// reads as a title. So it can't be named by its title: that would let
+	// the gig's own name pass for a song.
+	chords bool
+}
+
+// maxSongFile is the largest file looked into for a song's title. A folder
+// can hold recordings and scans beside its song files.
+const maxSongFile = 1 << 20
+
+// plainName reduces a title to what has to agree for it to name a song:
+// its letters and digits, whatever their case, and sharps. "Don't Stop",
+// "dont stop" and "DON'T  STOP" are all one name.
+func plainName(s string) string {
+	var b strings.Builder
+	gap := false
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '#':
+			if gap && b.Len() > 0 {
+				b.WriteByte(' ')
+			}
+			gap = false
+			b.WriteRune(r)
+		case unicode.IsSpace(r):
+			gap = true
+		}
+	}
+	return b.String()
+}
+
+// songs lists the files in the setlist's folder that have a title.
+func (r *setlistReader) songs() []shelfSong {
+	if r.shelved {
+		return r.shelf
+	}
+	r.shelved = true
+	entries, err := os.ReadDir(r.dir)
+	if err != nil {
+		return nil
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		info, err := os.Stat(filepath.Join(r.dir, name))
+		if err != nil || !info.Mode().IsRegular() || info.Size() > maxSongFile || strings.HasPrefix(name, ".") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(r.dir, name))
+		if err != nil || bytes.IndexByte(data, 0) >= 0 {
+			continue
+		}
+		if s := parseSong(data); plainName(s.title) != "" {
+			r.shelf = append(r.shelf, shelfSong{name, s.title, plainName(s.title), len(s.chords()) > 0})
+		}
+	}
+	return r.shelf
+}
+
+// titled lists the files whose title is the given name: those with chords,
+// which are songs, and those without.
+func (r *setlistReader) titled(name string) (songs, others []string) {
+	if plain := plainName(name); plain != "" {
+		for _, s := range r.songs() {
+			switch {
+			case s.plain != plain:
+			case s.chords:
+				songs = append(songs, s.file)
+			default:
+				others = append(others, s.file)
+			}
+		}
+	}
+	return songs, others
+}
+
+// find works out which song a line names, given the ways it can be read:
+// the longest name that is a song file or, failing that, the title of one.
+// trouble says why a title that is there can't be gone by. first is set for
+// the first line of the setlist, where the gig's name goes: a file without
+// chords that has the same title is then taken for an older setlist of the
+// same name and left alone.
+func (r *setlistReader) find(ways []songEntry, first bool) (e songEntry, found bool, trouble string) {
+	for _, e := range ways {
+		if r.isFile(e.file) {
+			return e, true, ""
+		}
+	}
+	for _, e := range ways {
+		songs, others := r.titled(e.file)
+		switch {
+		case len(songs) == 1:
+			e.file = songs[0]
+			return e, true, ""
+		case len(songs) > 1:
+			return e, false, fmt.Sprintf("%q is the title of %d song files here: %s. Name the one you mean by its file", e.file, len(songs), strings.Join(songs, ", "))
+		case len(others) > 0 && !first:
+			return e, false, fmt.Sprintf("%q is the title of %s, but with no chords in that file there is no telling it is a song. Name it by its file; if the line is a note, put it in round brackets", e.file, others[0])
+		}
+	}
+	return songEntry{}, false, ""
+}
+
+// near finds the song whose title or file name a mistyped name was most
+// likely meant for: the closest one within a few slips of the keyboard, the
+// longer the name the more of them. It returns that song's name as it should
+// have been typed, or nothing.
+func (r *setlistReader) near(name string, first bool) string {
+	typed := []rune(plainName(name))
+	best, bestSlips := "", 0
+	for _, s := range r.songs() {
+		if first && !s.chords {
+			continue
+		}
+		base := strings.TrimSuffix(s.file, filepath.Ext(s.file))
+		for _, known := range []struct{ name, plain string }{{s.title, s.plain}, {s.file, plainName(s.file)}, {s.file, plainName(base)}} {
+			want := []rune(known.plain)
+			slips := editDistance(typed, want)
+			if slips <= min(len(want)/5, 3) && (best == "" || slips < bestSlips) {
+				best, bestSlips = known.name, slips
+			}
+		}
+	}
+	return best
+}
+
+// editDistance counts the letters to add, drop or change to turn a into b.
+func editDistance(a, b []rune) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		diag := row[0]
+		row[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := diag
+			if a[i-1] != b[j-1] {
+				cost = min(diag, row[j], row[j-1]) + 1
+			}
+			diag, row[j] = row[j], cost
+		}
+	}
+	return row[len(b)]
 }
 
 func (r *setlistReader) path(name string) string {
@@ -199,14 +359,8 @@ func readSetlist(data []byte, dir string) *setlistReader {
 		}
 
 		ways := readings(ln)
-		found := -1
-		for n, e := range ways {
-			if r.isFile(e.file) {
-				found = n
-				break
-			}
-		}
-		if name, seconds, ok := setTarget(ln); ok && found < 0 {
+		entry, found, trouble := r.find(ways, first)
+		if name, seconds, ok := setTarget(ln); ok && !found && trouble == "" {
 			r.list.sets = append(r.list.sets, gigSet{name: name, target: seconds, targeted: true})
 			continue
 		}
@@ -214,16 +368,15 @@ func readSetlist(data []byte, dir string) *setlistReader {
 			r.list.sets = append(r.list.sets, gigSet{name: name})
 			continue
 		}
-		// The reading that takes the most off the end is the one to go by
-		// when no file is found: it leaves the name as it was meant.
-		meant := ways[len(ways)-1]
-		if found >= 0 {
-			r.song(i+1, ways[found])
+		if found {
+			r.song(i+1, entry)
+		} else if trouble != "" {
+			r.problem(i+1, "%s", trouble)
 		} else if m := strayHeadingRE.FindStringSubmatch(ln); m != nil {
 			// Left as a note, this would run the set's songs on into the
 			// set before.
 			r.problem(i+1, "can't tell what %q is after %s. The time a set is meant to run goes after its name, as in \"%s 45:00\" or \"%s 45 min\"; a note that starts like a set's heading goes in round brackets", m[2], m[1], m[1], m[1])
-		} else if wrong := r.wrongSong(meant.file); wrong != "" {
+		} else if wrong := r.wrongSong(ways, first); wrong != "" {
 			r.problem(i+1, "%s", wrong)
 		} else if first {
 			r.list.title = ln
@@ -260,17 +413,26 @@ func (r *setlistReader) notice(line int, format string, a ...any) {
 }
 
 // wrongSong tells a song's line that has gone wrong from a note. A line that
-// names no song file is a note, except in two cases: it starts with the name
-// of a song file, so the trouble is what comes after, or it reads like the
-// name of a file, so the name is mistyped. Passing those off as notes would
-// drop a song from the night without a word. For them wrongSong says what is
-// wrong; for a note it returns nothing.
-func (r *setlistReader) wrongSong(name string) string {
+// names no song is a note, except in three cases: it starts with the name
+// of a song, so the trouble is what comes after; it is a slip or two away
+// from the name of a song; or it reads like the name of a file. Passing
+// those off as notes would drop a song from the night without a word. For
+// them wrongSong says what is wrong; for a note it returns nothing.
+func (r *setlistReader) wrongSong(ways []songEntry, first bool) string {
+	// The reading that takes the most off the end leaves the name as it
+	// was meant.
+	name := ways[len(ways)-1].file
 	words := wordRE.FindAllStringIndex(name, -1)
 	for n := len(words) - 2; n >= 0; n-- {
-		if file := name[:words[n][1]]; r.isFile(file) {
-			return fmt.Sprintf("can't tell what %q is after %s. A song's line is the file, then the key, then the length, as in \"%s Eb 3:40\"; a note that starts with a file's name goes in round brackets",
-				strings.TrimSpace(name[words[n][1]:]), file, file)
+		start := name[:words[n][1]]
+		if songs, _ := r.titled(start); r.isFile(start) || len(songs) > 0 {
+			return fmt.Sprintf("can't tell what %q is after %s. A song's line is the song, then the key, then the length, as in \"%s Eb 3:40\"; a note that starts with a song's name goes in round brackets",
+				strings.TrimSpace(name[words[n][1]:]), start, start)
+		}
+	}
+	for _, e := range ways {
+		if nearest := r.near(e.file, first); nearest != "" {
+			return fmt.Sprintf("there is no song called %q; the nearest is %s. If the line is a note, put it in round brackets", e.file, nearest)
 		}
 	}
 	if fileNameRE.MatchString(name) {
