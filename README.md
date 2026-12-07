@@ -167,9 +167,18 @@ Done at 9:42, 1:47:20 before 11:30
   the line `Start: 9:15` or `Starts at 9:15`; the clock is shown the way
   the start is written, twelve-hour or twenty-four.
 - `Break 20 min` on a line between two sets is a break, and the set after
-  it starts that much later. `Interval: 20:00` and `20 minute break` say
-  the same. Two sets with no break between them, such as the last set and
-  the encore, follow on with the half minute between songs.
+  it starts that much later. `Interval: 20:00`, `Pause 20 min` and
+  `20 minute break` say the same. Two sets with no break between them, such
+  as the last set and the encore, follow on with the half minute between
+  songs.
+- The same line between two songs of one set is a break inside the set,
+  such as five minutes for a raffle. The set carries on after it with its
+  songs numbered on. The break has a row of its own with the time it starts,
+  it takes the place of the half minute between those two songs, and it
+  counts in the set's time against what the set is meant to run:
+  `Set 1 - 46:01, 55:31 with gaps and breaks: 10:31 over 45:00`. What makes
+  a break one between sets is the line that follows: the next set's name,
+  or nothing more.
 - `Done by 11:30` says when the gig has to be over, and the last line of
   the running order says how long before or after that the last song ends:
   `Done at 11:15, 14:20 before 11:30`. `Curfew 11:30` and `Finish: 11:30`
@@ -245,8 +254,9 @@ Key: Em (moved from Am)
 - A note is shown in round brackets after the chart of the song it follows,
   so it is the last thing on screen as that song ends. A note before the
   first song of a set comes under that song's line instead.
-- A break has a line of its own between the charts. The times on the clock
-  are left to the running order.
+- A break between sets has a line of its own between the charts, and one
+  inside a set is shown like a note: `(Break - 5:00)`. The times on the
+  clock are left to the running order.
 - Lines are broken to fit the window as for a single chart, and `-width`
   works the same way: `segue -setlist GIG -charts -width 60 | less` scrolls
   through the night, and `segue -setlist GIG -charts > charts.txt` puts the

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -27,13 +28,21 @@ type gigSong struct {
 	asked string // the key on the setlist's line, if it has one
 	line  int    // the line of the setlist the song is on
 
-	notes []string // what the setlist says between this song and the next
+	after []aside // what the setlist has between this song and the next
+}
+
+// aside is something a setlist has between its songs: a note, or a break
+// that the set carries on after.
+type aside struct {
+	text    string // the note, or the break's name
+	isBreak bool
+	pause   int // how many seconds the break lasts
 }
 
 type gigSet struct {
-	name  string   // empty for songs listed before any set heading
-	notes []string // what the setlist says before the set's first song
-	songs []gigSong
+	name   string  // empty for songs listed before any set heading
+	before []aside // what the setlist has before the set's first song
+	songs  []gigSong
 
 	// target is how many seconds the set is meant to run, when the setlist
 	// says: targeted reports whether it does.
@@ -41,7 +50,8 @@ type gigSet struct {
 	targeted bool
 
 	// isBreak marks a break between sets, which has no songs: pause is how
-	// many seconds it lasts.
+	// many seconds it lasts. A break with songs of the same set on both
+	// sides of it is not one of these but an aside in the set.
 	isBreak bool
 	pause   int
 }
@@ -375,11 +385,11 @@ func readSetlist(data []byte, dir string) *setlistReader {
 		}
 		started = true
 		if name, seconds, ok := setTarget(ln); ok && !found && trouble == "" {
-			r.list.sets = append(r.list.sets, gigSet{name: name, target: seconds, targeted: true})
+			r.open(gigSet{name: name, target: seconds, targeted: true})
 			continue
 		}
 		if name, ok := setHeading(ln); ok && !r.isFile(ln) {
-			r.list.sets = append(r.list.sets, gigSet{name: name})
+			r.open(gigSet{name: name})
 			continue
 		}
 		if found {
@@ -398,6 +408,7 @@ func readSetlist(data []byte, dir string) *setlistReader {
 			r.note(ln)
 		}
 	}
+	r.close()
 	return r
 }
 
@@ -409,13 +420,59 @@ func (r *setlistReader) note(text string) {
 		r.list.notes = append(r.list.notes, text)
 		return
 	}
+	r.aside(aside{text: text})
+}
+
+// aside puts a note or a break where the setlist has it in the last set.
+func (r *setlistReader) aside(a aside) {
 	set := &r.list.sets[len(r.list.sets)-1]
 	if len(set.songs) == 0 {
-		set.notes = append(set.notes, text)
+		set.before = append(set.before, a)
 		return
 	}
 	last := &set.songs[len(set.songs)-1]
-	last.notes = append(last.notes, text)
+	last.after = append(last.after, a)
+}
+
+// pause adds a break. Inside a set it is an aside the set carries on after;
+// whether it is inside one is not known until the next line, so close moves
+// it out if the set turns out to have ended there.
+func (r *setlistReader) pause(name string, seconds int) {
+	if n := len(r.list.sets); n == 0 || r.list.sets[n-1].isBreak {
+		r.list.sets = append(r.list.sets, gigSet{name: name, isBreak: true, pause: seconds})
+		return
+	}
+	r.aside(aside{text: name, isBreak: true, pause: seconds})
+}
+
+// close ends the last set. A break after its last song was not inside the
+// set after all: it becomes a break between sets, and takes the notes that
+// follow it along.
+func (r *setlistReader) close() {
+	n := len(r.list.sets)
+	if n == 0 || len(r.list.sets[n-1].songs) == 0 {
+		return
+	}
+	last := &r.list.sets[n-1].songs[len(r.list.sets[n-1].songs)-1]
+	at := slices.IndexFunc(last.after, func(a aside) bool { return a.isBreak })
+	if at < 0 {
+		return
+	}
+	moved := last.after[at:]
+	last.after = last.after[:at:at]
+	for _, a := range moved {
+		if a.isBreak {
+			r.list.sets = append(r.list.sets, gigSet{name: a.text, isBreak: true, pause: a.pause})
+		} else {
+			r.aside(a)
+		}
+	}
+}
+
+// open starts a new set, ending the one before.
+func (r *setlistReader) open(set gigSet) {
+	r.close()
+	r.list.sets = append(r.list.sets, set)
 }
 
 func (r *setlistReader) problem(line int, format string, a ...any) {
@@ -553,6 +610,19 @@ func (g gigSet) heading() string {
 	if g.isBreak {
 		return g.name + " - " + formatLength(g.pause)
 	}
+	// Between one song and the next goes the usual gap, or the breaks the
+	// setlist has there in its place.
+	gaps, breaks := 0, 0
+	for _, s := range g.songs[:max(len(g.songs)-1, 0)] {
+		rest := 0
+		for _, a := range s.after {
+			rest += a.pause
+		}
+		if rest == 0 {
+			gaps += songGap
+		}
+		breaks += rest
+	}
 	name := g.name
 	if name == "" {
 		name = "Set"
@@ -573,8 +643,13 @@ func (g gigSet) heading() string {
 		if !g.targeted {
 			return text
 		}
-		if gaps := songGap * (len(g.songs) - 1); gaps > 0 {
-			seconds += gaps
+		seconds += gaps + breaks
+		switch {
+		case gaps > 0 && breaks > 0:
+			text += ", " + formatLength(seconds) + " with gaps and breaks"
+		case breaks > 0:
+			text += ", " + formatLength(seconds) + " with breaks"
+		case gaps > 0:
 			text += ", " + formatLength(seconds) + " with gaps"
 		}
 		switch target := formatLength(g.target); {
@@ -600,63 +675,106 @@ func (g gigSet) heading() string {
 // gives.
 const unknownMark = "?"
 
+// orderRow is a line of the running order under a set's heading.
+type orderRow struct {
+	clock string // the time on the clock, when the setlist gives a start
+
+	// A song has all of these, and a break in a set its name and length.
+	num, title, key, length string
+
+	// aside is what the line says in place of them: a note, shown faint,
+	// or the word that closes a set.
+	aside string
+	faint bool
+}
+
 // renderSetlist draws the running order: each set under its name and time,
 // its songs numbered, with the key and the length of each in columns that
 // line up down the whole gig. The setlist's notes stand where it has them,
-// without a number, under the titles.
+// without a number, under the titles, and so does a break inside a set,
+// with its length under the songs'.
 //
 // When the setlist says when the gig starts, a column in front gives the
-// time on the clock at which each song starts, and each set closes with the
-// time it ends. A song with no length leaves the clock unknown from there
-// on. When the setlist also says when the gig has to be done by, a last line
-// says how that turns out.
+// time on the clock at which each song and each break in a set starts, and
+// each set closes with the time it ends. Half a minute is allowed between
+// one song and the next, across the join of two sets as well as within a
+// set; a break takes its own time and nothing more. A song with no length
+// leaves the clock unknown from there on. When the setlist also says when
+// the gig has to be done by, a last line says how that turns out.
 func renderSetlist(l setlist, st style) string {
 	pad := func(s string, width int) string {
 		return strings.Repeat(" ", max(width-utf8.RuneCountInString(s), 0))
 	}
-	keyOf := func(s gigSong) string {
-		if s.key == "" {
-			return unknownMark
-		}
-		return s.key
-	}
-	lengthOf := func(s gigSong) string {
-		if !s.timed {
-			return unknownMark
-		}
-		return formatLength(s.seconds)
-	}
-	tt := l.timetable()
-	clock := func(seconds int) string {
+
+	// now is how many seconds into the gig the walk through it has got,
+	// for as long as that is known; fresh means no song has been played
+	// since the start or a break, so the next needs no gap before it.
+	now, known, fresh := 0, true, true
+	done, untimed := -1, 0
+	clock := func() string {
 		switch {
 		case !l.hasStart:
 			return ""
-		case seconds < 0:
+		case !known:
 			return unknownMark
 		}
-		return l.start.after(seconds)
+		return l.start.after(now)
 	}
-	var clockW, numW, titleW, keyW, lengthW, untimed int
+	row := func(a aside) orderRow {
+		if !a.isBreak {
+			return orderRow{aside: a.text, faint: true}
+		}
+		r := orderRow{clock: clock(), title: a.text, length: formatLength(a.pause)}
+		now, fresh = now+a.pause, true
+		return r
+	}
+	rows := make([][]orderRow, len(l.sets))
 	for i, set := range l.sets {
-		numW = max(numW, len(strconv.Itoa(len(set.songs))))
-		clockW = max(clockW, len(clock(tt.ends[i])))
+		if set.isBreak {
+			now, fresh = now+set.pause, true
+		}
+		for _, a := range set.before {
+			rows[i] = append(rows[i], row(a))
+		}
 		for j, s := range set.songs {
-			clockW = max(clockW, len(clock(tt.starts[i][j])))
-			titleW = max(titleW, utf8.RuneCountInString(s.title))
-			keyW = max(keyW, utf8.RuneCountInString(keyOf(s)))
-			lengthW = max(lengthW, len(lengthOf(s)))
-			if !s.timed {
+			if !fresh {
+				now += songGap
+			}
+			fresh = false
+			r := orderRow{clock: clock(), num: strconv.Itoa(j + 1), title: s.title, key: s.key, length: unknownMark}
+			if r.key == "" {
+				r.key = unknownMark
+			}
+			if s.timed {
+				r.length = formatLength(s.seconds)
+				now += s.seconds
+			} else {
+				known = false
 				untimed++
 			}
+			done = -1
+			if known {
+				done = now
+			}
+			rows[i] = append(rows[i], r)
+			for _, a := range s.after {
+				rows[i] = append(rows[i], row(a))
+			}
+		}
+		if l.hasStart && len(set.songs) > 0 {
+			rows[i] = append(rows[i], orderRow{clock: clock(), aside: "ends"})
 		}
 	}
-	// lead starts a line under a set: the clock's column, when there is
-	// one, and the column of the songs' numbers.
-	lead := func(clock, num string) string {
-		if l.hasStart {
-			clock = pad(clock, clockW) + clock + "  "
+
+	var clockW, numW, titleW, keyW, lengthW int
+	for _, set := range rows {
+		for _, r := range set {
+			clockW = max(clockW, len(r.clock))
+			numW = max(numW, len(r.num))
+			titleW = max(titleW, utf8.RuneCountInString(r.title))
+			keyW = max(keyW, utf8.RuneCountInString(r.key))
+			lengthW = max(lengthW, len(r.length))
 		}
-		return "  " + clock + pad(num, numW) + num + "  "
 	}
 
 	var b strings.Builder
@@ -671,20 +789,22 @@ func renderSetlist(l setlist, st style) string {
 			b.WriteByte('\n')
 		}
 		b.WriteString(st.section(set.heading()) + "\n")
-		notes := func(notes []string) {
-			for _, n := range notes {
-				b.WriteString(lead("", "") + st.faint(n) + "\n")
+		for _, r := range rows[i] {
+			b.WriteString("  ")
+			if l.hasStart {
+				b.WriteString(pad(r.clock, clockW) + r.clock + "  ")
 			}
-		}
-		notes(set.notes)
-		for j, s := range set.songs {
-			key, length := keyOf(s), lengthOf(s)
-			b.WriteString(lead(clock(tt.starts[i][j]), strconv.Itoa(j+1)) + s.title + pad(s.title, titleW) +
-				"  " + st.chord(key) + pad(key, keyW) + "  " + pad(length, lengthW) + length + "\n")
-			notes(s.notes)
-		}
-		if l.hasStart && len(set.songs) > 0 {
-			b.WriteString(lead(clock(tt.ends[i]), "") + "ends\n")
+			b.WriteString(pad(r.num, numW) + r.num + "  ")
+			switch {
+			case r.faint:
+				b.WriteString(st.faint(r.aside))
+			case r.aside != "":
+				b.WriteString(r.aside)
+			default:
+				b.WriteString(r.title + pad(r.title, titleW) + "  " + st.chord(r.key) + pad(r.key, keyW) +
+					"  " + pad(r.length, lengthW) + r.length)
+			}
+			b.WriteByte('\n')
 		}
 	}
 	if l.hasStart && l.hasFinish {
@@ -692,14 +812,14 @@ func renderSetlist(l setlist, st style) string {
 		by := l.start.after(limit)
 		var text string
 		switch {
-		case tt.done < 0 && untimed == 1:
+		case done < 0 && untimed == 1:
 			text = "No telling whether the night is done by " + by + ": 1 song has no length"
-		case tt.done < 0:
+		case done < 0:
 			text = "No telling whether the night is done by " + by + ": " + strconv.Itoa(untimed) + " songs have no length"
-		case tt.done > limit:
-			text = "Done at " + clock(tt.done) + ", " + formatLength(tt.done-limit) + " after " + by
-		case tt.done < limit:
-			text = "Done at " + clock(tt.done) + ", " + formatLength(limit-tt.done) + " before " + by
+		case done > limit:
+			text = "Done at " + l.start.after(done) + ", " + formatLength(done-limit) + " after " + by
+		case done < limit:
+			text = "Done at " + l.start.after(done) + ", " + formatLength(limit-done) + " before " + by
 		default:
 			text = "Done at " + by + ", right on time"
 		}
@@ -741,9 +861,13 @@ func renderCharts(l setlist, st style, width int) (out string, problems, notices
 		r.text("-- "+text+" --", st.faint)
 		r.gap()
 	}
-	notes := func(notes []string) {
-		for _, n := range notes {
-			r.text("("+n+")", st.faint)
+	asides := func(asides []aside) {
+		for _, a := range asides {
+			if a.isBreak {
+				r.text("("+a.text+" - "+formatLength(a.pause)+")", st.faint)
+			} else {
+				r.text("("+a.text+")", st.faint)
+			}
 		}
 	}
 
@@ -755,10 +879,10 @@ func renderCharts(l setlist, st style, width int) (out string, problems, notices
 		switch {
 		case set.isBreak:
 			place(set.heading())
-			notes(set.notes)
-		case len(set.songs) == 0 && len(set.notes) > 0:
+			asides(set.before)
+		case len(set.songs) == 0 && len(set.before) > 0:
 			place(set.name)
-			notes(set.notes)
+			asides(set.before)
 		}
 		for i, g := range set.songs {
 			p, err := g.plan()
@@ -777,15 +901,15 @@ func renderCharts(l setlist, st style, width int) (out string, problems, notices
 			} else {
 				place(fmt.Sprintf("Song %d of %d", i+1, len(set.songs)))
 			}
-			if i == 0 && len(set.notes) > 0 {
-				notes(set.notes)
+			if i == 0 && len(set.before) > 0 {
+				asides(set.before)
 				r.gap()
 			}
 			r.out.WriteString(renderChart(g.song, p.keyLine, p.keys, st, width))
 			r.blank = false
-			if len(g.notes) > 0 {
+			if len(g.after) > 0 {
 				r.gap()
-				notes(g.notes)
+				asides(g.after)
 			}
 		}
 	}

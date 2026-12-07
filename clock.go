@@ -30,8 +30,8 @@ var (
 	// the line passing for a note.
 	startRE      = regexp.MustCompile(`(?i)^(?:we['’]?re\s+)?(?:on(?:\s+stage)?\s+at\b|starts?\s+at\b|(?:on|start|starts)\s*:)[\s,–-]*(.+)$`)
 	finishRE     = regexp.MustCompile(`(?i)^(?:done\s+by\b|(?:finish|finishes|end|ends|off|off\s+stage|out)\s+(?:by|at)\b|(?:finish|end|curfew)\s*:|curfew(?:\s+(?:at|is))?\b)[\s,–-]*(.+)$`)
-	breakRE      = regexp.MustCompile(`(?i)^(break|interval|intermission)\b[\s:,(–-]*(.+?)\s*\)?$`)
-	breakAfterRE = regexp.MustCompile(`(?i)^(\d.*?)\s+(break|interval|intermission)$`)
+	breakRE      = regexp.MustCompile(`(?i)^(break|interval|intermission|pause)\b[\s:,(–-]*(.+?)\s*\)?$`)
+	breakAfterRE = regexp.MustCompile(`(?i)^(\d.*?)\s+(break|interval|intermission|pause)$`)
 )
 
 // parseClock reads a time of day: "9:15", "9.15pm", "21:15" or "9pm".
@@ -156,50 +156,7 @@ func (r *setlistReader) timing(line int, ln string) bool {
 	case !ok:
 		r.problem(line, "can't tell how long the %s is from %q. It goes like \"Break 20 min\" or \"Break 20:00\"; %s", strings.ToLower(name), length, note)
 	default:
-		name = strings.ToUpper(name[:1]) + strings.ToLower(name[1:])
-		r.list.sets = append(r.list.sets, gigSet{name: name, isBreak: true, pause: seconds})
+		r.pause(strings.ToUpper(name[:1])+strings.ToLower(name[1:]), seconds)
 	}
 	return true
-}
-
-// timetable is when things happen on the night, in seconds after the gig
-// starts, with -1 for what can't be known because a song before it has no
-// length.
-type timetable struct {
-	starts [][]int // for each set, when each of its songs starts
-	ends   []int   // when each set's last song ends
-	done   int     // when the last song of the night ends
-}
-
-// timetable works out the night's clock. Half a minute is allowed between
-// one song and the next, across the join of two sets as well as within a
-// set; a break takes its own time and nothing more.
-func (l setlist) timetable() timetable {
-	tt := timetable{done: -1}
-	now, known, fresh := 0, true, true
-	for _, set := range l.sets {
-		starts, end := make([]int, len(set.songs)), -1
-		if set.isBreak {
-			now, fresh = now+set.pause, true
-		}
-		for i, s := range set.songs {
-			if !fresh {
-				now += songGap
-			}
-			fresh = false
-			starts[i] = -1
-			if known {
-				starts[i] = now
-			}
-			if known = known && s.timed; known {
-				now += s.seconds
-				end, tt.done = now, now
-			} else {
-				end, tt.done = -1, -1
-			}
-		}
-		tt.starts = append(tt.starts, starts)
-		tt.ends = append(tt.ends, end)
-	}
-	return tt
 }

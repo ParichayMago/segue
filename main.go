@@ -52,8 +52,9 @@ line near the top of each song file. A time after a set's name, as in
 "Set 1 45:00", is how long the set is meant to run; the running order then
 says how far over or under it is, allowing half a minute between songs.
 "On at 9:15" near the top puts the time each song starts and each set ends
-in the running order, "Break 20 min" between two sets is a break, and
-"Done by 11:30" has it say how long before or after that the night ends.
+in the running order, "Break 20 min" is a break, between two sets or in
+the middle of one, and "Done by 11:30" has the running order say how long
+before or after that the night ends.
 Any other line is a note, such as "Jo swaps to mandolin", and is shown
 where it stands, in the running order and between the charts.
 `

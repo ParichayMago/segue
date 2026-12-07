@@ -1059,18 +1059,13 @@ func TestClockStopsAtASongWithNoLength(t *testing.T) {
 		"nolength.txt", "No Length\nKey: D\n\n[D]La [G]la\n",
 		"gig.txt", lines("On at 9:55", "Done by 11", "grace.txt", "nolength.txt", "fair.txt", "20 minute break", "grace.txt", "nolength.txt"))
 	check(t, runningOrder(t, files), lines(
-		"Set - 7:40 and 1 song with no length",
-		"  9:55  1  Amazing Grace     G   3:30",
-		"  9:59  2  No Length         D      ?",
-		"     ?  3  Scarborough Fair  Am  4:10",
-		"     ?     ends",
-		"",
-		"Break - 20:00",
-		"",
-		// Songs after a break with no heading make a set of their own.
-		"Set - 3:30 and 1 song with no length",
-		"     ?  1  Amazing Grace     G   3:30",
-		"     ?  2  No Length         D      ?",
+		"Set - 11:10 and 2 songs with no length",
+		"  9:55  1  Amazing Grace     G    3:30",
+		"  9:59  2  No Length         D       ?",
+		"     ?  3  Scarborough Fair  Am   4:10",
+		"     ?     Break                 20:00",
+		"     ?  4  Amazing Grace     G    3:30",
+		"     ?  5  No Length         D       ?",
 		"     ?     ends",
 		"",
 		"No telling whether the night is done by 11:00: 2 songs have no length",
@@ -1106,14 +1101,25 @@ func TestLinesThatSetTheClock(t *testing.T) {
 
 	// A line that sets the clock comes before the gig's name as well as
 	// after it, and a break is written several ways.
-	out := runningOrder(t, with(gigSongs, "gig.txt", lines(
-		"On at 9", "The Crown", "grace.txt", "Break 20 min", "grace.txt", "Interval: 15:00", "grace.txt", "break (10 minutes)", "grace.txt", "5m intermission", "grace.txt",
-	)))
-	for _, want := range []string{"The Crown\n\nSet - 3:30\n   9:00  1  ", "\nBreak - 20:00\n", "\nInterval - 15:00\n", "\nBreak - 10:00\n", "\nIntermission - 5:00\n", "\n  10:07     ends\n"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("running order lacks %q:\n%s", want, out)
-		}
-	}
+	check(t, runningOrder(t, with(gigSongs, "gig.txt", lines(
+		"On at 9", "The Crown", "grace.txt", "Break 20 min", "grace.txt", "Interval: 15:00", "grace.txt", "break (10 minutes)", "grace.txt", "5m intermission", "grace.txt", "Pause - 2:00", "grace.txt",
+	))), lines(
+		"The Crown",
+		"",
+		"Set - 21:00",
+		"   9:00  1  Amazing Grace  G   3:30",
+		"   9:03     Break             20:00",
+		"   9:23  2  Amazing Grace  G   3:30",
+		"   9:27     Interval          15:00",
+		"   9:42  3  Amazing Grace  G   3:30",
+		"   9:45     Break             10:00",
+		"   9:55  4  Amazing Grace  G   3:30",
+		"   9:59     Intermission       5:00",
+		"  10:04  5  Amazing Grace  G   3:30",
+		"  10:07     Pause              2:00",
+		"  10:09  6  Amazing Grace  G   3:30",
+		"  10:13     ends",
+	))
 
 	_, errOut, code := gig(t, with(gigSongs, "gig.txt", lines(
 		"On at 9:15", "Done by 11:30", "grace.txt", "On at 10:30", "Break 20", "Done by 12", "on at 9:75", "curfew 25:00", "Interval - 20 mins or so",
@@ -1171,4 +1177,76 @@ func TestParseClock(t *testing.T) {
 			t.Errorf("%s until %s = %d minutes, want %d", tt.from, tt.to, got/60, tt.minutes)
 		}
 	}
+}
+
+func TestBreakInsideASet(t *testing.T) {
+	files := with(gigSongs, "gig.txt", lines(
+		"On at 9:15",
+		"Set 1  20:00",
+		"grace.txt",
+		"fair.txt",
+		"Break 5 min",
+		"raffle",
+		"wagon wheel.txt",
+		"blues in a",
+		"thank the landlord",
+		"Break 20 min",
+		"back at 10:05",
+		"Set 2 10 min",
+		"Pause 2 min",
+		"grace.txt",
+		"pause (1:00)",
+		"fair.txt",
+	))
+	// The set carries on after a break that has more of its songs after
+	// it: the clock counts the break in place of the gap between the two
+	// songs, and so does the set's time. A break after a set's last song
+	// is a break between sets, and one before its first song holds the set
+	// up without being part of it.
+	check(t, runningOrder(t, files), lines(
+		"Set 1 - 23:57, 29:57 with gaps and breaks: 9:57 over 20:00",
+		"   9:15  1  Amazing Grace     G    3:30",
+		"   9:19  2  Scarborough Fair  Am   4:10",
+		"   9:23     Break                  5:00",
+		"            raffle",
+		"   9:28  3  Wagon Wheel       A    4:12",
+		"   9:32  4  blues in a        A   12:05",
+		"            thank the landlord",
+		"   9:44     ends",
+		"",
+		"Break - 20:00",
+		"            back at 10:05",
+		"",
+		"Set 2 - 7:40, 8:40 with breaks: 1:20 under 10:00",
+		"  10:04     Pause                  2:00",
+		"  10:06  1  Amazing Grace     G    3:30",
+		"  10:10     Pause                  1:00",
+		"  10:11  2  Scarborough Fair  Am   4:10",
+		"  10:15     ends",
+	))
+
+	out, errOut, code := charts(t, files)
+	if code != 0 || errOut != "" {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+	for _, want := range []string{
+		"\nAre you going\n\n(Break - 5:00)\n(raffle)\n\n-- Set 1, song 3 of 4 --\n",
+		"\n(thank the landlord)\n\n-- Break - 20:00 --\n\n(back at 10:05)\n\n-- Set 2, song 1 of 2 --\n\n(Pause - 2:00)\n\nAmazing Grace\n",
+		"\nAmazing grace\n\n(Pause - 1:00)\n\n-- Set 2, song 2 of 2 --\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("charts lack %q:\n%s", want, out)
+		}
+	}
+
+	// Without a start there is no clock, and the break still has its row.
+	files["gig.txt"] = lines("Set 1", "grace.txt", "Break 5 min", "fair.txt", "Break 20 min")
+	check(t, runningOrder(t, files), lines(
+		"Set 1 - 7:40",
+		"  1  Amazing Grace     G   3:30",
+		"     Break                 5:00",
+		"  2  Scarborough Fair  Am  4:10",
+		"",
+		"Break - 20:00",
+	))
 }
