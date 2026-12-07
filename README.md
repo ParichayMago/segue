@@ -107,10 +107,10 @@ with the key it is in that night, and any notes between them. This is [examples/
 ```
 Saturday at the Crown
 
-Set 1
+Set 1  45:00
 amazing-grace.txt      Eb
 
-Set 2
+Set 2  45:00
 Jo swaps to mandolin
 scarborough-fair.txt   Em   4:10
 ```
@@ -119,10 +119,10 @@ scarborough-fair.txt   Em   4:10
 $ segue -setlist examples/saturday.txt
 Saturday at the Crown
 
-Set 1 - 3:30
+Set 1 - 3:30: 41:30 under 45:00
   1  Amazing Grace     Eb  3:30
 
-Set 2 - 4:10
+Set 2 - 4:10: 40:50 under 45:00
      Jo swaps to mandolin
   1  Scarborough Fair  Em  4:10
 ```
@@ -133,16 +133,25 @@ Set 2 - 4:10
 - The key is read the way `-key` reads it: `C` for a song in a minor key
   means C minor, and `A#` comes out as Bb. With no key on the line, the song
   is listed in the key its file says it is in.
-- The time of a set is the lengths of its songs added up, with nothing
-  allowed for the gaps between them. A song's length comes from the
-  `Length:` line in its file; a length on the setlist's line is used instead,
-  for a night when the song runs longer or shorter.
+- The time of a set is the lengths of its songs added up. A song's length
+  comes from the `Length:` line in its file; a length on the setlist's line
+  is used instead, for a night when the song runs longer or shorter.
+- A time after a set's name is how long the set is meant to run: `Set 1 45:00`
+  or `Set 1 45 min`. The set is then measured against it with half a minute
+  allowed between each song and the next, and its line says how far over or
+  under it is:
+  `Set 1 - 46:01, 51:01 with gaps: 6:01 over 45:00`. Here 46:01 is the songs
+  alone, and 51:01 adds the ten gaps between eleven songs. A set with no
+  time after its name is shown as the songs alone.
 - A `?` stands where nothing gives a song's key or its length. A set with
   such songs says how many its time leaves out:
-  `Set 2 - 41:20 and 1 song with no length`.
+  `Set 2 - 41:20 and 1 song with no length`. It can't be said how far over
+  or under such a set is, so its line only repeats what it is meant to run.
 - A set starts at a line such as `Set 1`, `Second set` or `Encore`. Any other
   name works in square brackets or with a colon after it: `[Acoustic]`,
-  `Late show:`. Songs listed before any such line make one set.
+  `Late show:`. Songs listed before any such line make one set. To give a
+  set with a name of your own a time, use the square brackets:
+  `[Acoustic] 30:00`.
 - Any other line is a note, such as `Jo swaps to mandolin` or
   `straight in, no gap`. It is shown where it stands in the setlist: in the
   running order under the song it follows, or at the head of a set when it
@@ -159,7 +168,9 @@ Set 2 - 4:10
   as a mistake. A note like that goes in round brackets, which make a note
   of anything: `(amazing-grace.txt again if there's time)`. A mistyped name
   with no ending such as `.txt` can't be told from a note and shows as one,
-  so check the running order has every song.
+  so check the running order has every song. In the same way, a line that
+  starts like `Set 2` and goes on to something that isn't a time counts as
+  a mistake.
 
 Add `-charts` for the charts of the night: every song in the setlist in
 playing order, each moved to the key the setlist gives it.

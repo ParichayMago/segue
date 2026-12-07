@@ -285,10 +285,10 @@ func TestExampleSetlist(t *testing.T) {
 	check(t, out.String(), lines(
 		"Saturday at the Crown",
 		"",
-		"Set 1 - 3:30",
+		"Set 1 - 3:30: 41:30 under 45:00",
 		"  1  Amazing Grace     Eb  3:30",
 		"",
-		"Set 2 - 4:10",
+		"Set 2 - 4:10: 40:50 under 45:00",
 		"     Jo swaps to mandolin",
 		"  1  Scarborough Fair  Em  4:10",
 	))
@@ -697,5 +697,124 @@ func TestWhatCountsAsANote(t *testing.T) {
 	run([]string{"-setlist", filepath.Join(dir, "gig.txt"), "-charts"}, nil, &out, &errOut2, screen{styled: true})
 	if want := "\x1b[1;4mThe Crown\x1b[0m\non at 9\n\n\x1b[2m-- Set 1, song 1 of 1 --\x1b[0m\n"; !strings.HasPrefix(out.String(), want) || !strings.HasSuffix(out.String(), "\n\n\x1b[2m(straight in)\x1b[0m\n") {
 		t.Errorf("styled charts: %q", out.String())
+	}
+}
+
+func TestSetsAgainstTheTimeTheyAreMeantToRun(t *testing.T) {
+	files := with(gigSongs,
+		"nolength.txt", "No Length\nKey: D\n\n[D]La [G]la\n",
+		"gig.txt", lines(
+			"The Crown",
+			"Doors: 7:30",
+			"",
+			"Set 1  10:00",
+			"grace.txt",
+			"fair.txt",
+			"wagon wheel.txt",
+			"back on at 10:15",
+			"Set 2 (15 min)",
+			"grace.txt",
+			"fair.txt",
+			"second set, 8:10:",
+			"grace.txt",
+			"fair.txt",
+			"Encore - 3:30",
+			"grace.txt",
+			"[Acoustic] 20 minutes",
+			"nolength.txt",
+			"grace.txt",
+			"Set 6: 45m",
+			"Set 7 1:00:00",
+			"nolength.txt",
+			"Late show:",
+			"blues in a",
+		))
+	check(t, runningOrder(t, files), lines(
+		"The Crown",
+		"Doors: 7:30",
+		"",
+		// Three songs have two gaps between them.
+		"Set 1 - 11:52, 12:52 with gaps: 2:52 over 10:00",
+		"  1  Amazing Grace     G    3:30",
+		"  2  Scarborough Fair  Am   4:10",
+		"  3  Wagon Wheel       A    4:12",
+		"     back on at 10:15",
+		"",
+		"Set 2 - 7:40, 8:10 with gaps: 6:50 under 15:00",
+		"  1  Amazing Grace     G    3:30",
+		"  2  Scarborough Fair  Am   4:10",
+		"",
+		"second set - 7:40, 8:10 with gaps: right on 8:10",
+		"  1  Amazing Grace     G    3:30",
+		"  2  Scarborough Fair  Am   4:10",
+		"",
+		"Encore - 3:30: right on 3:30",
+		"  1  Amazing Grace     G    3:30",
+		"",
+		// A song with no length leaves no saying how far over or under.
+		"Acoustic - 3:30 and 1 song with no length (meant to run 20:00)",
+		"  1  No Length         D       ?",
+		"  2  Amazing Grace     G    3:30",
+		"",
+		"Set 6 - no songs (meant to run 45:00)",
+		"",
+		"Set 7 - 1 song with no length (meant to run 1:00:00)",
+		"  1  No Length         D       ?",
+		"",
+		// A set that isn't given a time is shown as before.
+		"Late show - 12:05",
+		"  1  blues in a        A   12:05",
+	))
+
+	// The charts name the set without its time.
+	out, _, code := charts(t, files)
+	if code != 0 || !strings.Contains(out, "\n-- Set 1, song 1 of 3 --\n") || !strings.Contains(out, "\n-- second set, song 2 of 2 --\n") || strings.Contains(out, "10:00") {
+		t.Errorf("code %d, charts:\n%s", code, out)
+	}
+
+	// A heading that goes on to something else is not passed off as a note,
+	// which would run its songs on into the set before.
+	_, errOut, code := gig(t, with(gigSongs, "gig.txt", lines("Set 1 45:00", "grace.txt", "Set 2 45", "fair.txt", "set 3 acoustic", "fair.txt", "(Set 4 is off)")))
+	if code != 1 {
+		t.Fatalf("code %d", code)
+	}
+	check(t, errOut, lines(
+		"segue: can't make a running order from gig.txt:",
+		`  line 3: can't tell what "45" is after Set 2. The time a set is meant to run goes after its name, as in "Set 2 45:00" or "Set 2 45 min"; a note that starts like a set's heading goes in round brackets`,
+		`  line 5: can't tell what "acoustic" is after set 3. The time a set is meant to run goes after its name, as in "set 3 45:00" or "set 3 45 min"; a note that starts like a set's heading goes in round brackets`,
+	))
+}
+
+func TestSetTarget(t *testing.T) {
+	tests := []struct {
+		line    string
+		name    string
+		seconds int
+		ok      bool
+	}{
+		{"Set 1 45:00", "Set 1", 2700, true},
+		{"Set 1  45 min", "Set 1", 2700, true},
+		{"set 2 - 45 minutes", "set 2", 2700, true},
+		{"Set 2, 40mins", "Set 2", 2400, true},
+		{"Set 1: 45:00", "Set 1", 2700, true},
+		{"Set 1 (45 min):", "Set 1", 2700, true},
+		{"Set 2 (electric) 50m", "Set 2 (electric)", 3000, true},
+		{"First set – 1:15:00", "First set", 4500, true},
+		{"Encore 10:00", "Encore", 600, true},
+		{"[Late show] 30 min", "Late show", 1800, true},
+		{"Set 1", "", 0, false},
+		{"Set 1m", "", 0, false},
+		{"Set 1 45", "", 0, false},
+		{"Set 1 (electric)", "", 0, false},
+		{"Doors: 7:30", "", 0, false},
+		{"Late show: 30 min", "", 0, false},
+		{"back on at 10:15", "", 0, false},
+		{"Soundcheck 45 min", "", 0, false},
+	}
+	for _, tt := range tests {
+		name, seconds, ok := setTarget(tt.line)
+		if name != tt.name || seconds != tt.seconds || ok != tt.ok {
+			t.Errorf("setTarget(%q) = %q, %d, %v; want %q, %d, %v", tt.line, name, seconds, ok, tt.name, tt.seconds, tt.ok)
+		}
 	}
 }

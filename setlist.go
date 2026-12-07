@@ -32,7 +32,16 @@ type gigSet struct {
 	name  string   // empty for songs listed before any set heading
 	notes []string // what the setlist says before the set's first song
 	songs []gigSong
+
+	// target is how many seconds the set is meant to run, when the setlist
+	// says: targeted reports whether it does.
+	target   int
+	targeted bool
 }
+
+// songGap is the time allowed between one song and the next, in seconds,
+// when a set is measured against the time it is meant to run.
+const songGap = 30
 
 // setlist is a gig: its songs in playing order, divided into sets.
 type setlist struct {
@@ -45,6 +54,14 @@ var (
 	lengthRE     = regexp.MustCompile(`^(\d{1,3}):([0-5]\d)(?::([0-5]\d))?$`)
 	wordRE       = regexp.MustCompile(`\S+`)
 	setHeadingRE = regexp.MustCompile(`(?i)^(?:set\s+\S+|(?:first|second|third|fourth|1st|2nd|3rd|4th|last)\s+set|encores?)(?:\s*\([^()]*\))?$`)
+
+	// targetRE splits the time a set is meant to run off the end of its
+	// heading: "Set 1 45:00", "Set 1 - 45 min", "Set 1 (45 minutes):".
+	targetRE = regexp.MustCompile(`(?i)^(.*?)[\s,(–-]*\b(\d{1,3}:[0-5]\d(?::[0-5]\d)?|\d{1,3}\s*(?:minutes?|mins?|m))\s*\)?\s*:?$`)
+
+	// strayHeadingRE matches a line that starts like a numbered set's
+	// heading but goes on to something else.
+	strayHeadingRE = regexp.MustCompile(`(?i)^(set\s+\d+)\b[\s,:(–-]*(.*)$`)
 
 	// fileNameRE matches a name with an ending such as ".txt". A line of a
 	// setlist that names no song is the gig's name or a note, unless it
@@ -89,6 +106,28 @@ func setHeading(s string) (string, bool) {
 		return strings.TrimSpace(name), true
 	}
 	return s, setHeadingRE.MatchString(s)
+}
+
+// setTarget recognises a set's heading that ends with the time the set is
+// meant to run, as in "Set 1 45:00" or "[Acoustic] 30 min". Only a heading
+// in one of the set forms or in square brackets takes a time this way: a
+// name with a colon would turn "Doors: 7:30" into a set.
+func setTarget(s string) (name string, seconds int, ok bool) {
+	m := targetRE.FindStringSubmatch(s)
+	if m == nil {
+		return "", 0, false
+	}
+	name = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(m[1]), ":"))
+	if b := bracketLineRE.FindStringSubmatch(name); b != nil {
+		name = strings.TrimSpace(b[1])
+	} else if !setHeadingRE.MatchString(name) {
+		return "", 0, false
+	}
+	if seconds, ok = parseLength(m[2]); !ok {
+		minutes, _ := strconv.Atoi(strings.TrimRightFunc(m[2], func(r rune) bool { return r < '0' || r > '9' }))
+		seconds = minutes * 60
+	}
+	return name, seconds, true
 }
 
 // songEntry is a line of the setlist read as a song: the name of its file,
@@ -158,10 +197,6 @@ func readSetlist(data []byte, dir string) *setlistReader {
 			r.note(m[1])
 			continue
 		}
-		if name, ok := setHeading(ln); ok && !r.isFile(ln) {
-			r.list.sets = append(r.list.sets, gigSet{name: name})
-			continue
-		}
 
 		ways := readings(ln)
 		found := -1
@@ -171,11 +206,23 @@ func readSetlist(data []byte, dir string) *setlistReader {
 				break
 			}
 		}
+		if name, seconds, ok := setTarget(ln); ok && found < 0 {
+			r.list.sets = append(r.list.sets, gigSet{name: name, target: seconds, targeted: true})
+			continue
+		}
+		if name, ok := setHeading(ln); ok && !r.isFile(ln) {
+			r.list.sets = append(r.list.sets, gigSet{name: name})
+			continue
+		}
 		// The reading that takes the most off the end is the one to go by
 		// when no file is found: it leaves the name as it was meant.
 		meant := ways[len(ways)-1]
 		if found >= 0 {
 			r.song(i+1, ways[found])
+		} else if m := strayHeadingRE.FindStringSubmatch(ln); m != nil {
+			// Left as a note, this would run the set's songs on into the
+			// set before.
+			r.problem(i+1, "can't tell what %q is after %s. The time a set is meant to run goes after its name, as in \"%s 45:00\" or \"%s 45 min\"; a note that starts like a set's heading goes in round brackets", m[2], m[1], m[1], m[1])
 		} else if wrong := r.wrongSong(meant.file); wrong != "" {
 			r.problem(i+1, "%s", wrong)
 		} else if first {
@@ -321,6 +368,11 @@ func (g gigSet) total() (seconds, untimed int) {
 // heading is the line over a set: its name and how long it runs. A song with
 // no length can't be counted, so the heading says how many were left out
 // rather than give a time that looks complete.
+//
+// Where the setlist says how long the set is meant to run, the heading also
+// gives the time with the gaps between songs allowed for, and how far over
+// or under that is. With a song left out there is no saying, so the heading
+// only repeats what the set is meant to run.
 func (g gigSet) heading() string {
 	name := g.name
 	if name == "" {
@@ -333,15 +385,36 @@ func (g gigSet) heading() string {
 		}
 		return strconv.Itoa(n) + " songs"
 	}
+	text := name + " - "
 	switch {
 	case len(g.songs) == 0:
-		return name + " - no songs"
+		text += "no songs"
 	case untimed == 0:
-		return name + " - " + formatLength(seconds)
+		text += formatLength(seconds)
+		if !g.targeted {
+			return text
+		}
+		if gaps := songGap * (len(g.songs) - 1); gaps > 0 {
+			seconds += gaps
+			text += ", " + formatLength(seconds) + " with gaps"
+		}
+		switch target := formatLength(g.target); {
+		case seconds > g.target:
+			return text + ": " + formatLength(seconds-g.target) + " over " + target
+		case seconds < g.target:
+			return text + ": " + formatLength(g.target-seconds) + " under " + target
+		default:
+			return text + ": right on " + target
+		}
 	case untimed == len(g.songs):
-		return name + " - " + count(untimed) + " with no length"
+		text += count(untimed) + " with no length"
+	default:
+		text += formatLength(seconds) + " and " + count(untimed) + " with no length"
 	}
-	return name + " - " + formatLength(seconds) + " and " + count(untimed) + " with no length"
+	if g.targeted {
+		text += " (meant to run " + formatLength(g.target) + ")"
+	}
+	return text
 }
 
 // unknownMark stands in the running order for a key or a length that nothing
