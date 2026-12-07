@@ -30,6 +30,7 @@ segue SONG -key Eb -save NEW   write the song file itself in the new key
 segue -setlist GIG             show the running order for a gig
 segue -setlist GIG -charts     show the chart of every song in the gig
 segue -setlist GIG -play       play the gig from those charts, full screen
+segue -setlist GIG -play -set 2    the same, opening at the second set
 ```
 
 - `-key` takes names like `G`, `Eb`, `F#m`. For a song in a minor key, `-key C`
@@ -303,6 +304,13 @@ More (screen 1 of 3)                   9:42
 - It opens on the gig's name and notes. After that every song starts on a
   screen of its own, and so does a break between sets. Page Down on the last
   screen of the night does nothing.
+- `-set` opens it at the first song of a set, for when the laptop was
+  shut at the break: `segue -setlist examples/saturday.txt -play -set 2`.
+  The set is asked for by its name as the setlist has it, capitals aside
+  (`-set "Set 2"`, `-set encore`), or by a number alone: `-set 2` is the
+  set called Set 2 or, in a setlist with no set of that name, the second
+  set. Breaks aren't counted. Everything before the set is still there to
+  go back to. If there is no such set, segue lists the ones there are.
 - The screen for a break between sets says when you are back on, under
   the break's name: `Back on at 10:20`, on the same clock as the time in
   the bottom row. That is the length of the break after you reach the

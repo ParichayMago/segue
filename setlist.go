@@ -869,6 +869,7 @@ type gigPart struct {
 	key   string // the key it is played in, if it is a song and has one
 	opens string // the name of the set it is the first song of, if it is one
 	pause int    // how many seconds it lasts, if it is a break
+	set   int    // which of the setlist's sets it is, or is in, counting breaks
 	song  bool
 	rows  []row
 }
@@ -912,7 +913,7 @@ func gigCharts(l setlist, st style, width int, stage bool) (head []row, parts []
 		r.text(n, func(s string) string { return s })
 	}
 	head = r.rows
-	for _, set := range l.sets {
+	for at, set := range l.sets {
 		if set.isBreak || len(set.songs) == 0 && len(set.before) > 0 {
 			name := set.name
 			if set.isBreak {
@@ -920,7 +921,7 @@ func gigCharts(l setlist, st style, width int, stage bool) (head []row, parts []
 			}
 			r := &renderer{st: st, width: width, blank: true}
 			asides(r, set.before)
-			parts = append(parts, gigPart{place: name, next: name, pause: set.pause, rows: r.rows})
+			parts = append(parts, gigPart{place: name, next: name, pause: set.pause, set: at, rows: r.rows})
 		}
 		for i, g := range set.songs {
 			p, err := g.plan()
@@ -934,7 +935,7 @@ func gigCharts(l setlist, st style, width int, stage bool) (head []row, parts []
 			if text := unreadReport(g.song, g.file); text != "" {
 				notice(text)
 			}
-			part := gigPart{song: true, next: g.title, key: g.key}
+			part := gigPart{song: true, next: g.title, key: g.key, set: at}
 			if set.name != "" {
 				part.place = fmt.Sprintf("%s, song %d of %d", set.name, i+1, len(set.songs))
 				if i == 0 {
@@ -962,6 +963,37 @@ func gigCharts(l setlist, st style, width int, stage bool) (head []row, parts []
 		}
 	}
 	return head, parts, problems, notices
+}
+
+// findSet picks out the set that is asked for by name: the set called
+// that, capitals, punctuation and spacing aside; or, for a number alone,
+// the set called "Set" and that number and, failing one, the set that many
+// from the first. A break is not a set, and neither is a set with nothing
+// in it. at is the set's place among l.sets; names lists the sets there
+// are to ask for.
+func (l setlist) findSet(asked string) (at int, names []string, found bool) {
+	var sets []int
+	for i, set := range l.sets {
+		if !set.isBreak && (len(set.songs) > 0 || len(set.before) > 0) {
+			sets = append(sets, i)
+			names = append(names, set.name)
+		}
+	}
+	number, err := strconv.Atoi(strings.TrimSpace(asked))
+	for _, want := range []string{plainName(asked), plainName("set " + asked)} {
+		for _, i := range sets {
+			if name := plainName(l.sets[i].name); name != "" && name == want {
+				return i, names, true
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if err == nil && number >= 1 && number <= len(sets) {
+		return sets[number-1], names, true
+	}
+	return 0, names, false
 }
 
 // renderCharts prints the charts for the night one after another, each
@@ -1020,6 +1052,20 @@ func showSetlist(opts options, stdin io.Reader, stdout, stderr io.Writer, scr sc
 		fmt.Fprintf(stderr, "segue: there are no songs in %s. List each song's file on a line of its own, as in \"amazing-grace.txt Eb\".\n", name)
 		return 1
 	}
+	set := -1
+	if opts.set != "" {
+		var names []string
+		var found bool
+		if set, names, found = r.list.findSet(opts.set); !found {
+			for i, n := range names {
+				if names[i] = strconv.Quote(n); n == "" {
+					names[i] = "one with no name"
+				}
+			}
+			fmt.Fprintf(stderr, "segue: there is no set called %q in %s. Its sets, in order: %s. A set can also be asked for by its number in that order, as in \"-set 2\".\n", opts.set, name, strings.Join(names, ", "))
+			return 1
+		}
+	}
 	var out string
 	if opts.charts || opts.play {
 		var problems, notices []string
@@ -1035,7 +1081,7 @@ func showSetlist(opts options, stdin io.Reader, stdout, stderr io.Writer, scr sc
 			fmt.Fprint(stderr, n)
 		}
 		if opts.play {
-			if err := playCharts(r.list, st, stdin, stdout); err != nil {
+			if err := playCharts(r.list, st, set, stdin, stdout); err != nil {
 				fmt.Fprintf(stderr, "segue: %v\n", err)
 				return 1
 			}

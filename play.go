@@ -242,7 +242,7 @@ func (p *player) layout(w, h int) {
 	for _, keys := range playKeys {
 		r.text(keys, p.st.faint)
 	}
-	p.parts = []playPart{{gigPart: gigPart{rows: r.rows}}}
+	p.parts = []playPart{{gigPart: gigPart{rows: r.rows, set: -1}}}
 	for _, part := range parts {
 		if !part.song {
 			// A song's place is on the last row, with its title at the top
@@ -270,6 +270,18 @@ func (p *player) layout(w, h int) {
 	for i, s := range cur.screens {
 		if i > 0 && cur.rows[s.from].src <= top {
 			p.screen = i
+		}
+	}
+}
+
+// open has the player start at the first song of one of the setlist's sets,
+// as when the gig is taken up again after a break. Everything before the
+// set is still there to go back to.
+func (p *player) open(set int) {
+	for i, part := range p.parts {
+		if part.set == set {
+			p.part, p.screen = i, 0
+			return
 		}
 	}
 }
@@ -492,7 +504,9 @@ func (p *player) run(out io.Writer, keys <-chan []byte, stop <-chan os.Signal, t
 
 // playCharts takes over the terminal window to show the charts of the gig
 // full screen, and gives it back as it was found when the player is left.
-func playCharts(l setlist, st style, stdin io.Reader, stdout io.Writer) error {
+// It opens at the set that is set'th among the setlist's, or on the gig's
+// name when set is -1.
+func playCharts(l setlist, st style, set int, stdin io.Reader, stdout io.Writer) error {
 	in, _ := stdin.(*os.File)
 	out, _ := stdout.(*os.File)
 	if in == nil || out == nil || !term.IsTerminal(int(in.Fd())) || !term.IsTerminal(int(out.Fd())) {
@@ -546,5 +560,6 @@ func playCharts(l setlist, st style, stdin io.Reader, stdout io.Writer) error {
 
 	p := &player{list: l, st: st, now: time.Now}
 	p.layout(w, h)
+	p.open(set)
 	return p.run(out, keys, stop, tick.C, size)
 }

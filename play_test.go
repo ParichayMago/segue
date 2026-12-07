@@ -757,6 +757,88 @@ func TestBreakSaysWhenTheBandIsBackOn(t *testing.T) {
 	}
 }
 
+// After a break the gig can be taken up at a set, asked for by its name or
+// by its number among the sets.
+func TestOpeningAtASet(t *testing.T) {
+	setlist := lines(
+		"The Crown",
+		"",
+		"grace.txt",
+		"",
+		"Set 2  45:00",
+		"Jo swaps to mandolin",
+		"The Long Road D",
+		"grace.txt Eb",
+		"Break 5 min",
+		"fair.txt",
+		"",
+		"Break 20 min",
+		"back on sharp",
+		"",
+		"[Late Show]",
+		"",
+		"[Raffle]",
+		"winners called from the stage",
+		"",
+		"Encore:",
+		"fair.txt",
+	)
+	tests := []struct {
+		asked string
+		want  string // the top row of the screen it opens on, or nothing if there is no such set
+	}{
+		{"Set 2", "(Jo swaps to mandolin)"},
+		{"set 2", "(Jo swaps to mandolin)"},
+		{" SET  2 ", "(Jo swaps to mandolin)"},
+		{"2", "(Jo swaps to mandolin)"}, // by name, which is the number it has on the screen
+		{"1", "Amazing Grace   Key: G"},
+		{"3", "Raffle"}, // the set with nothing in it isn't counted, nor are the breaks
+		{"raffle", "Raffle"},
+		{"4", "Scarborough Fair   Key: Am"},
+		{"Encore", "Scarborough Fair   Key: Am"},
+		{"encore:", "Scarborough Fair   Key: Am"},
+		{"5", ""},
+		{"0", ""},
+		{"-1", ""},
+		{"Set 3", ""},
+		{"Late Show", ""},
+		{"Break", ""},
+		{"Set", ""},
+		{"two", ""},
+		{"!", ""}, // which is not the name of the set with no name
+	}
+	for _, tt := range tests {
+		p := playerFor(t, with(playSongs, "gig.txt", setlist), style{}, 40, 12)
+		set, names, found := p.list.findSet(tt.asked)
+		if !slices.Equal(names, []string{"", "Set 2", "Raffle", "Encore"}) {
+			t.Fatalf("-set %q: the sets to ask for are %q", tt.asked, names)
+		}
+		if !found {
+			if tt.want != "" {
+				t.Errorf("-set %q: no such set", tt.asked)
+			}
+			continue
+		}
+		p.open(set)
+		if got := strings.SplitN(window(t, p.frame(), 12), "\n", 2)[0]; got != tt.want {
+			t.Errorf("-set %q opens on %q, want %q", tt.asked, got, tt.want)
+		}
+	}
+
+	// What comes before the set is there to go back to, and the set runs
+	// on from its first song as it would have.
+	p := playerFor(t, with(playSongs, "gig.txt", setlist), style{}, 40, 12)
+	set, _, _ := p.list.findSet("2")
+	p.open(set)
+	rows := strings.Split(window(t, p.frame(), 12), "\n")
+	check(t, rows[len(rows)-2], "-- More (screen 1 of 2) --        21:42")
+	p.move(back)
+	rows = strings.Split(window(t, p.frame(), 12), "\n")
+	check(t, rows[0]+"\n"+rows[len(rows)-2], "Amazing Grace   Key: G\nSet 2 next: The Long Road, D      21:42")
+	p.move(toStart)
+	check(t, strings.SplitN(window(t, p.frame(), 12), "\n", 2)[0], "The Crown")
+}
+
 func TestLastRowOfThePlayer(t *testing.T) {
 	// last is the bottom row once the keys have been pressed.
 	last := func(st style, w int, moves ...move) string {
@@ -1009,7 +1091,7 @@ func TestPlayerStopsWhenTheKeyboardIsGone(t *testing.T) {
 
 func TestPlayInvocations(t *testing.T) {
 	dir := t.TempDir()
-	for name, text := range with(gigSongs, "gig.txt", "grace.txt Eb\n", "bad.txt", "grace.txt Xb\n") {
+	for name, text := range with(gigSongs, "gig.txt", "grace.txt Eb\n", "bad.txt", "grace.txt Xb\n", "sets.txt", "grace.txt Eb\n\nBreak 20 min\n\nSet 2\nfair.txt\n") {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1025,6 +1107,12 @@ func TestPlayInvocations(t *testing.T) {
 		{[]string{"-setlist", "-", "-play"}, 2, "give the setlist's file"},
 		{[]string{"-setlist", list, "-play", "-width", "40"}, 2, "-width doesn't go with -play"},
 		{[]string{"-setlist", list, "-play", "-key", "G"}, 2, "-key doesn't go with -setlist"},
+		{[]string{"-setlist", list, "-set", "2"}, 2, "-set goes with -play"},
+		{[]string{"-setlist", list, "-charts", "-set", "2"}, 2, "-set goes with -play"},
+		{[]string{filepath.Join(dir, "grace.txt"), "-set", "2"}, 2, "-set goes with -play"},
+		{[]string{"-setlist", filepath.Join(dir, "sets.txt"), "-play", "-set", "3"}, 1, `there is no set called "3" in ` + filepath.Join(dir, "sets.txt") + `. Its sets, in order: one with no name, "Set 2". A set can also be asked for by its number in that order, as in "-set 2".`},
+		{[]string{"-setlist", filepath.Join(dir, "sets.txt"), "-play", "-set", "Set 2"}, 1, "has to be run in a terminal window"},
+		{[]string{"-set", "1", "-setlist", filepath.Join(dir, "sets.txt"), "-play"}, 1, "has to be run in a terminal window"},
 		{[]string{"-setlist", list, "-play"}, 1, "has to be run in a terminal window"},
 		{[]string{"-setlist", list, "-charts", "-play"}, 1, "has to be run in a terminal window"},
 		// What is wrong with the setlist is said as it is without -play.
