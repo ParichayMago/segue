@@ -321,7 +321,10 @@ More (screen 1 of 3)     Set 1, song 1 of 1
   the title starts on the next screen for the same reason. A verse too long
   for one screen is divided between two of its lines.
 - The setlist's notes are where `-charts` has them: after the chart of the
-  song they follow, or over the first song of a set.
+  song they follow, or over the first song of a set. Here they are the
+  boldest thing on the screen, in heavy letters on a solid block, so that a
+  change of capo can't be missed from across the stage. A break in the
+  middle of a set is shown the same way.
 - Anything wrong with the setlist is said before the screen is taken over,
   as for `-charts`. What segue assumed, such as a key worked out from the
   chords, is said then too, and is there to read after you leave.

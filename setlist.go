@@ -877,8 +877,10 @@ type gigPart struct {
 // song is, after the chart of the song it follows; notes before the first
 // song of a set go over that song's chart, so they read as part of the set.
 // With stage set the charts are drawn for playing from, as stageRows draws
-// them. problems lists the songs whose charts can't be drawn; notices are
-// caveats about the ones that can.
+// them, and the setlist's notes and breaks are picked out as the boldest
+// thing on the screen rather than drawn faint: one of them may be a change
+// of capo, read from across the stage. problems lists the songs whose charts
+// can't be drawn; notices are caveats about the ones that can.
 func gigCharts(l setlist, st style, width int, stage bool) (head []row, parts []gigPart, problems, notices []string) {
 	said := map[string]bool{}
 	notice := func(text string) {
@@ -888,12 +890,16 @@ func gigCharts(l setlist, st style, width int, stage bool) (head []row, parts []
 			notices = append(notices, text)
 		}
 	}
+	dress := st.faint
+	if stage {
+		dress = st.loud
+	}
 	asides := func(r *renderer, asides []aside) {
 		for _, a := range asides {
 			if a.isBreak {
-				r.text("("+a.text+" - "+formatLength(a.pause)+")", st.faint)
+				r.text("("+a.text+" - "+formatLength(a.pause)+")", dress)
 			} else {
-				r.text("("+a.text+")", st.faint)
+				r.text("("+a.text+")", dress)
 			}
 		}
 	}

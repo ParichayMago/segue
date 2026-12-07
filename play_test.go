@@ -530,6 +530,61 @@ func TestFirstVerseComesUpWithTheTitle(t *testing.T) {
 	}
 }
 
+// From across a stage the setlist's notes are the first thing to miss and
+// the last that can be, so they are the boldest thing on the screen: the
+// only rows both heavy and on a solid block.
+func TestNotesAreTheBoldestThingOnStage(t *testing.T) {
+	files := with(playSongs, "gig.txt", lines(
+		"The Crown",
+		"",
+		"Set 1",
+		"capo off, and Jo swaps to mandolin for the whole of this set",
+		"grace.txt Eb",
+		"capo 2",
+		"Break 5 min",
+		"The Long Road D",
+		"",
+		"Break 20 min",
+		"back on at ten",
+		"",
+		"Encore",
+		"fair.txt",
+	))
+	p := playerFor(t, files, style{on: true}, 40, 12)
+	var got []string
+	for moved := true; moved; moved = p.move(onward) {
+		for _, text := range strings.Split(window(t, p.frame(), 12), "\n") {
+			if strings.Contains(text, ";7m") || strings.Contains(text, "[2m") {
+				got = append(got, text)
+			}
+		}
+	}
+	want := []string{
+		"\x1b[2mPage Down moves on, Page Up goes back,\x1b[0m",
+		"    \x1b[2mq leaves\x1b[0m",
+		"\x1b[1;7m(capo off, and Jo swaps to mandolin for\x1b[0m",
+		"    \x1b[1;7mthe whole of this set)\x1b[0m",
+		"\x1b[1;7m(capo 2)\x1b[0m",
+		"\x1b[1;7m(Break - 5:00)\x1b[0m",
+		"\x1b[1;7m(back on at ten)\x1b[0m",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("faint and loud rows:\n got %q\nwant %q", got, want)
+	}
+
+	// Without the means to pick them out they are as -charts has them,
+	// and -charts has them faint as before.
+	p = playerFor(t, files, style{}, 40, 12)
+	p.move(onward)
+	if text := window(t, p.frame(), 12); !strings.Contains(text, "\n(capo 2)\n(Break - 5:00)\n") {
+		t.Errorf("notes with no styling:\n%s", text)
+	}
+	out, _, _ := renderCharts(p.list, style{on: true}, 39)
+	if !strings.Contains(out, "\x1b[2m(capo 2)\x1b[0m\n\x1b[2m(Break - 5:00)\x1b[0m\n") || strings.Contains(out, ";7m") {
+		t.Errorf("printed charts:\n%q", out)
+	}
+}
+
 func TestLastRowOfThePlayer(t *testing.T) {
 	// Where there is room, the last row also says which song this is.
 	p := playerFor(t, playSongs, style{}, 60, 10)

@@ -22,6 +22,10 @@ func (st style) section(s string) string { return st.wrap("1", s) }
 func (st style) faint(s string) string   { return st.wrap("2", s) }
 func (st style) footer(s string) string  { return st.wrap("7", s) }
 
+// loud is for what mustn't be missed from across a stage: heavy letters on
+// a solid block, which nothing else on the screen has both of.
+func (st style) loud(s string) string { return st.wrap("1;7", s) }
+
 // hold says how firmly a row of a chart holds to the row above it, which
 // decides where the chart may be divided when it is shown a screen at a time.
 type hold int
