@@ -861,15 +861,25 @@ func (g gigSong) plan() (plan, error) {
 	return makePlan(g.song, options{key: g.asked})
 }
 
-// renderCharts draws the chart of every song in playing order, each under a
-// line saying where in the night it comes, with the gig's name and notes at
-// the top. A note in the setlist is shown in round brackets, as a comment in
-// a song is, after the chart of the song it follows; notes before the first
-// song of a set go under that song's line, so they read as part of the set.
-// problems lists the songs whose charts can't be drawn; notices are caveats
-// about the ones that can.
-func renderCharts(l setlist, st style, width int) (out string, problems, notices []string) {
-	r := &renderer{st: st, width: width, blank: true}
+// gigPart is one thing the charts for the night show in its own place: the
+// chart of a song with the setlist's notes around it, or a break.
+type gigPart struct {
+	place string // where in the night it comes: "Set 1, song 2 of 11" or "Break - 20:00"
+	next  string // what to call it while it is still to come: "Amazing Grace, Eb"
+	opens string // the name of the set it is the first song of, if it is one
+	song  bool
+	rows  []row
+}
+
+// gigCharts draws the chart of every song in playing order: head is the
+// gig's name and notes, and parts are the charts and the breaks between
+// them. A note in the setlist is drawn in round brackets, as a comment in a
+// song is, after the chart of the song it follows; notes before the first
+// song of a set go over that song's chart, so they read as part of the set.
+// With stage set the charts are drawn for playing from, as stageRows draws
+// them. problems lists the songs whose charts can't be drawn; notices are
+// caveats about the ones that can.
+func gigCharts(l setlist, st style, width int, stage bool) (head []row, parts []gigPart, problems, notices []string) {
 	said := map[string]bool{}
 	notice := func(text string) {
 		// A song played twice has the same said about it once.
@@ -878,12 +888,7 @@ func renderCharts(l setlist, st style, width int) (out string, problems, notices
 			notices = append(notices, text)
 		}
 	}
-	place := func(text string) {
-		r.gap()
-		r.text("-- "+text+" --", st.faint)
-		r.gap()
-	}
-	asides := func(asides []aside) {
+	asides := func(r *renderer, asides []aside) {
 		for _, a := range asides {
 			if a.isBreak {
 				r.text("("+a.text+" - "+formatLength(a.pause)+")", st.faint)
@@ -893,18 +898,21 @@ func renderCharts(l setlist, st style, width int) (out string, problems, notices
 		}
 	}
 
+	r := &renderer{st: st, width: width, blank: true}
 	r.text(l.title, st.title)
 	for _, n := range l.notes {
 		r.text(n, func(s string) string { return s })
 	}
+	head = r.rows
 	for _, set := range l.sets {
-		switch {
-		case set.isBreak:
-			place(set.heading())
-			asides(set.before)
-		case len(set.songs) == 0 && len(set.before) > 0:
-			place(set.name)
-			asides(set.before)
+		if set.isBreak || len(set.songs) == 0 && len(set.before) > 0 {
+			name := set.name
+			if set.isBreak {
+				name = set.heading()
+			}
+			r := &renderer{st: st, width: width, blank: true}
+			asides(r, set.before)
+			parts = append(parts, gigPart{place: name, next: name, rows: r.rows})
 		}
 		for i, g := range set.songs {
 			p, err := g.plan()
@@ -918,29 +926,59 @@ func renderCharts(l setlist, st style, width int) (out string, problems, notices
 			if text := unreadReport(g.song, g.file); text != "" {
 				notice(text)
 			}
-			if set.name != "" {
-				place(fmt.Sprintf("%s, song %d of %d", set.name, i+1, len(set.songs)))
-			} else {
-				place(fmt.Sprintf("Song %d of %d", i+1, len(set.songs)))
+			part := gigPart{song: true, next: g.title}
+			if g.key != "" {
+				part.next += ", " + g.key
 			}
+			if set.name != "" {
+				part.place = fmt.Sprintf("%s, song %d of %d", set.name, i+1, len(set.songs))
+				if i == 0 {
+					part.opens = set.name
+				}
+			} else {
+				part.place = fmt.Sprintf("Song %d of %d", i+1, len(set.songs))
+			}
+			r := &renderer{st: st, width: width, blank: true}
 			if i == 0 && len(set.before) > 0 {
-				asides(set.before)
+				asides(r, set.before)
 				r.gap()
 			}
-			r.out.WriteString(renderChart(g.song, p.keyLine, p.keys, st, width))
-			r.blank = false
+			if stage {
+				r.add(stageRows(g.song, g.key, p.keys, st, width))
+			} else {
+				r.add(chartRows(g.song, p.keyLine, p.keys, st, width))
+			}
 			if len(g.after) > 0 {
 				r.gap()
-				asides(g.after)
+				asides(r, g.after)
 			}
+			part.rows = r.rows
+			parts = append(parts, part)
 		}
 	}
-	return r.out.String(), problems, notices
+	return head, parts, problems, notices
+}
+
+// renderCharts prints the charts for the night one after another, each
+// under a line saying where in the night it comes, with the gig's name and
+// notes at the top.
+func renderCharts(l setlist, st style, width int) (out string, problems, notices []string) {
+	head, parts, problems, notices := gigCharts(l, st, width, false)
+	r := &renderer{st: st, width: width, blank: true}
+	r.add(head)
+	for _, p := range parts {
+		r.gap()
+		r.text("-- "+p.place+" --", st.faint)
+		r.gap()
+		r.add(p.rows)
+	}
+	return rowsText(r.rows), problems, notices
 }
 
 // showSetlist prints the running order for the setlist named by -setlist,
 // which is read from standard input when the name is "-". With -charts it
-// prints the charts of the songs instead.
+// prints the charts of the songs instead, and with -play it shows them full
+// screen, a screenful at a time.
 func showSetlist(opts options, stdin io.Reader, stdout, stderr io.Writer, scr screen) int {
 	var data []byte
 	var err error
@@ -978,7 +1016,7 @@ func showSetlist(opts options, stdin io.Reader, stdout, stderr io.Writer, scr sc
 		return 1
 	}
 	var out string
-	if opts.charts {
+	if opts.charts || opts.play {
 		var problems, notices []string
 		out, problems, notices = renderCharts(r.list, st, chartWidth(scr, opts))
 		if len(problems) > 0 {
@@ -990,6 +1028,13 @@ func showSetlist(opts options, stdin io.Reader, stdout, stderr io.Writer, scr sc
 		}
 		for _, n := range notices {
 			fmt.Fprint(stderr, n)
+		}
+		if opts.play {
+			if err := playCharts(r.list, st, stdin, stdout); err != nil {
+				fmt.Fprintf(stderr, "segue: %v\n", err)
+				return 1
+			}
+			return 0
 		}
 	} else {
 		for _, n := range r.notices {

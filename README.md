@@ -29,6 +29,7 @@ segue SONG -down 3             show it 3 semitones lower
 segue SONG -key Eb -save NEW   write the song file itself in the new key
 segue -setlist GIG             show the running order for a gig
 segue -setlist GIG -charts     show the chart of every song in the gig
+segue -setlist GIG -play       play the gig from those charts, full screen
 ```
 
 - `-key` takes names like `G`, `Eb`, `F#m`. For a song in a minor key, `-key C`
@@ -266,11 +267,72 @@ Key: Em (moved from Am)
   from the chords, as it does for a single chart, and tells you what it
   assumed. A `Key:` line in the song file settles it.
 
+Add `-play` instead to play the gig from those charts. They fill the
+terminal window one screenful at a time, and a foot pedal that sends Page
+Down and Page Up moves through them:
+
+```
+$ segue -setlist examples/saturday.txt -play
+```
+
+```
+Amazing Grace   Key: Eb
+
+[Verse 1]
+ Eb     Eb7        Ab        Eb
+Amazing grace, how sweet the sound
+     Eb      Cm          Bb Bb7
+That saved a wretch like me
+  Eb       Eb7       Ab     Eb
+I once was lost, but now am found
+    Cm         Bb    Eb
+Was blind, but now I see
+More (screen 1 of 3)     Set 1, song 1 of 1
+```
+
+- Page Down shows the next screen and Page Up the one before. For a pedal
+  that sends something else, Space, Enter and the down and right arrows
+  also move on, and Backspace and the up and left arrows go back. Home goes
+  to the start of the night and End to its last screen. `q` leaves, and the
+  window is as it was before.
+- It opens on the gig's name and notes. After that every song starts on a
+  screen of its own, and so does a break between sets. Page Down on the last
+  screen of the night does nothing.
+- A song's title and its key for the night share the top row, so that the
+  first verse comes up with them. The lines under the title, such as the
+  band, and the length are left to `-charts`. The capo, tempo and time, for
+  a song that gives any, share the row under the title:
+  `Capo: 2   Tempo: 96   Time: 6/8`. In a window too narrow for either row,
+  each thing has a row of its own.
+- The bottom row says what is coming. `More (screen 1 of 3)` means the song
+  goes on past this screen. On the last screen of a song it names the next
+  one and its key, `Next: Scarborough Fair, Em`, with the set where that
+  starts a new one, `Set 2 next: Scarborough Fair, Em`; at a break it is
+  `Next: Break - 20:00`, and after the last song `End of the gig`. Where
+  there is room, the row also says which song of the set this is.
+- The charts are fitted to the window, so make the letters as big as you
+  need them: lines are broken to fit as for a single chart. Change the size
+  of the letters or of the window while it is running and the charts are
+  fitted again, with the line that was at the top still on the screen.
+- A screen never ends between a line of chords and its words, or straight
+  after a heading. It ends between two verses wherever it can, even with
+  room left under the first, so that the pedal is wanted in the gap between
+  them and not in the middle of one. A first verse that won't fit under
+  the title starts on the next screen for the same reason. A verse too long
+  for one screen is divided between two of its lines.
+- The setlist's notes are where `-charts` has them: after the chart of the
+  song they follow, or over the first song of a set.
+- Anything wrong with the setlist is said before the screen is taken over,
+  as for `-charts`. What segue assumed, such as a key worked out from the
+  chords, is said then too, and is there to read after you leave.
+- It needs a terminal window to itself, so nothing can be piped in or out,
+  and the setlist has to be a file.
+
 ## Building
 
 Needs [Go](https://go.dev/dl/) 1.26 or newer. The first build downloads one
-small library, used to read the width of the terminal window. The result is a
-single file you can copy to another machine.
+small library, used to read the size of the terminal window and the keys
+pressed in it. The result is a single file you can copy to another machine.
 
 ```
 go build            # for this machine: ./segue

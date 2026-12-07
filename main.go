@@ -23,6 +23,8 @@ const usage = `segue shows a song file as a chord chart and moves it to other ke
                                  key of each song and the time of each set
   segue -setlist GIG -charts     show the chart of every song in the gig,
                                  each in its key for the night
+  segue -setlist GIG -play       play the gig from those charts: full screen,
+                                 a screenful at a time, moved on by Page Down
 
 Options:
   -key KEY     the key to move the song to, such as G, Eb or F#m
@@ -39,6 +41,8 @@ Options:
   -setlist GIG show the running order for the setlist in the file GIG
   -charts      with -setlist, show the charts of its songs in playing order
                instead, each moved to the key the setlist gives it
+  -play        with -setlist, show those charts full screen, one screenful
+               at a time: Page Down moves on, Page Up goes back, q leaves
 
 A song file is plain text: lyrics with chords either in square brackets
 inside the line ("A[G]mazing [C]grace") or on a line of their own above
@@ -96,7 +100,7 @@ type options struct {
 	replace         bool
 	up, down, width int
 	setlist         string
-	charts          bool
+	charts, play    bool
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) int {
@@ -117,6 +121,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 	fs.IntVar(&opts.width, "width", 0, "")
 	fs.StringVar(&opts.setlist, "setlist", "", "")
 	fs.BoolVar(&opts.charts, "charts", false, "")
+	fs.BoolVar(&opts.play, "play", false, "")
 
 	// The flag package stops at the first file name; keep going so options
 	// can follow the song, as in "segue song.txt -key D".
@@ -139,7 +144,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 	// options that pick a song's key or save it have nothing to act on.
 	other := ""
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name != "setlist" && f.Name != "charts" && f.Name != "width" && other == "" {
+		if f.Name != "setlist" && f.Name != "charts" && f.Name != "play" && f.Name != "width" && other == "" {
 			other = f.Name
 		}
 	})
@@ -148,10 +153,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 		return fail(2, "-width %d: the width has to be a number of letters, such as 60", opts.width)
 	case opts.charts && opts.setlist == "":
 		return fail(2, "-charts goes with -setlist GIG, and shows the chart of every song in the setlist")
+	case opts.play && opts.setlist == "":
+		return fail(2, "-play goes with -setlist GIG, and shows the chart of every song in the setlist full screen")
 	case opts.setlist != "" && len(files) > 0:
 		return fail(2, "-setlist goes without a song file (got %q); the songs are the ones the setlist names", files)
 	case opts.setlist != "" && other != "":
 		return fail(2, "-%s doesn't go with -setlist, which takes each song and its key from the setlist", other)
+	case opts.play && opts.setlist == "-":
+		return fail(2, "-play is moved on from the keyboard, so it can't also read the setlist from there; give the setlist's file")
+	case opts.play && opts.width != 0:
+		return fail(2, "-width doesn't go with -play, which fits the charts to the window it is shown in")
 	case opts.setlist != "" && opts.width != 0 && !opts.charts:
 		return fail(2, "-width goes with -charts; the running order is not broken to fit the window")
 	case opts.setlist != "":
