@@ -102,7 +102,7 @@ Also understood:
 ## Setlists
 
 A setlist is a plain text file for one gig: the songs in playing order, each
-with the key it is in that night. This is [examples/saturday.txt](examples/saturday.txt):
+with the key it is in that night, and any notes between them. This is [examples/saturday.txt](examples/saturday.txt):
 
 ```
 Saturday at the Crown
@@ -111,6 +111,7 @@ Set 1
 amazing-grace.txt      Eb
 
 Set 2
+Jo swaps to mandolin
 scarborough-fair.txt   Em   4:10
 ```
 
@@ -122,6 +123,7 @@ Set 1 - 3:30
   1  Amazing Grace     Eb  3:30
 
 Set 2 - 4:10
+     Jo swaps to mandolin
   1  Scarborough Fair  Em  4:10
 ```
 
@@ -141,17 +143,31 @@ Set 2 - 4:10
 - A set starts at a line such as `Set 1`, `Second set` or `Encore`. Any other
   name works in square brackets or with a colon after it: `[Acoustic]`,
   `Late show:`. Songs listed before any such line make one set.
-- The first line is the name of the gig, unless it is a set or a song, and
-  the lines straight after it are notes such as the date. Both are optional.
-- Blank lines and lines starting with `#` are skipped.
+- Any other line is a note, such as `Jo swaps to mandolin` or
+  `straight in, no gap`. It is shown where it stands in the setlist: in the
+  running order under the song it follows, or at the head of a set when it
+  comes before the set's first song.
+- The first line is the name of the gig, unless it is a set or a song. Notes
+  before the first set, such as the date, are about the gig and go under its
+  name. Both are optional.
+- Blank lines and lines starting with `#` are skipped, so `#` is for a
+  reminder to yourself that shouldn't be shown.
 - If a line names a file that isn't there, or a key the song can't be in,
   segue lists every such line with its number and prints no running order.
+- So that a mistyped song isn't passed off as a note, a line that ends like
+  a file name (`grase.txt Eb`) or starts with the name of a song file counts
+  as a mistake. A note like that goes in round brackets, which make a note
+  of anything: `(amazing-grace.txt again if there's time)`. A mistyped name
+  with no ending such as `.txt` can't be told from a note and shows as one,
+  so check the running order has every song.
 
 Add `-charts` for the charts of the night: every song in the setlist in
 playing order, each moved to the key the setlist gives it.
 
 ```
 $ segue -setlist examples/saturday.txt -charts
+Saturday at the Crown
+
 -- Set 1, song 1 of 1 --
 
 Amazing Grace
@@ -166,6 +182,8 @@ Amazing grace, how sweet the sound
 
 -- Set 2, song 1 of 1 --
 
+(Jo swaps to mandolin)
+
 Scarborough Fair
 Traditional
 Key: Em (moved from Am)
@@ -175,6 +193,9 @@ Key: Em (moved from Am)
 - Each chart is the one `segue SONG -key KEY` shows with the setlist's key,
   under a line saying where in the night the song comes. A song with no key
   in the setlist is shown the way it was typed.
+- A note is shown in round brackets after the chart of the song it follows,
+  so it is the last thing on screen as that song ends. A note before the
+  first song of a set comes under that song's line instead.
 - Lines are broken to fit the window as for a single chart, and `-width`
   works the same way: `segue -setlist GIG -charts -width 60 | less` scrolls
   through the night, and `segue -setlist GIG -charts > charts.txt` puts the

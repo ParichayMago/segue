@@ -205,14 +205,16 @@ func TestSetlistLinesThatCannotBeRead(t *testing.T) {
 	if code != 1 || out != "" {
 		t.Errorf("code %d, stdout %q", code, out)
 	}
+	song := func(file string) string {
+		return `. A song's line is the file, then the key, then the length, as in "` + file + ` Eb 3:40"; a note that starts with a file's name goes in round brackets`
+	}
 	check(t, errOut, lines(
 		"segue: can't make a running order from gig.txt:",
-		"  line 3: there is no song file at grase.txt",
-		`  line 6: can't tell what "H" is after grace.txt; a song's line goes like "grace.txt Eb 3:40", with its key and then its length, either of which can be left out`,
-		`  line 7: can't tell what "Em 4:10 loud" is after fair.txt; a song's line goes like "fair.txt Eb 3:40", with its key and then its length, either of which can be left out`,
-		`  line 8: can't tell what "G" is after wagon wheel.txt; a song's line goes like "wagon wheel.txt Eb 3:40", with its key and then its length, either of which can be left out`,
-		"  line 9: there is no song file at Interval",
-		`  line 10: can't tell what "3:5" is after grace.txt; a song's line goes like "grace.txt Eb 3:40", with its key and then its length, either of which can be left out`,
+		"  line 3: there is no song file at grase.txt. If the line is a note, put it in round brackets",
+		`  line 6: can't tell what "H" is after grace.txt`+song("grace.txt"),
+		`  line 7: can't tell what "Em 4:10 loud" is after fair.txt`+song("fair.txt"),
+		`  line 8: can't tell what "G" is after wagon wheel.txt`+song("wagon wheel.txt"),
+		`  line 10: can't tell what "3:5" is after grace.txt`+song("grace.txt"),
 	))
 
 	// A mistyped first line is not passed off as the gig's name.
@@ -221,7 +223,7 @@ func TestSetlistLinesThatCannotBeRead(t *testing.T) {
 		t.Errorf("mistyped first song: code %d, stderr %q", code, errOut)
 	}
 
-	for _, text := range []string{"", "The Crown\n\nSet 1\n\nSet 2\n"} {
+	for _, text := range []string{"", "The Crown\n\nSet 1\n\nSet 2\n", "The Crown\n\nSet 1\nJo on fiddle\n"} {
 		out, errOut, code = gig(t, map[string]string{"gig.txt": text})
 		if code != 1 || out != "" || !strings.Contains(errOut, "no songs in gig.txt") {
 			t.Errorf("setlist %q: code %d, stdout %q, stderr %q", text, code, out, errOut)
@@ -287,6 +289,7 @@ func TestExampleSetlist(t *testing.T) {
 		"  1  Amazing Grace     Eb  3:30",
 		"",
 		"Set 2 - 4:10",
+		"     Jo swaps to mandolin",
 		"  1  Scarborough Fair  Em  4:10",
 	))
 }
@@ -364,6 +367,8 @@ func TestChartsForTheNight(t *testing.T) {
 		t.Fatalf("code %d, stderr %q", code, errOut)
 	}
 	check(t, out, lines(
+		"The Crown",
+		"",
 		"-- Set 1, song 1 of 2 --",
 		"",
 		"Amazing Grace",
@@ -525,5 +530,172 @@ func TestChartsFitTheWindow(t *testing.T) {
 		if !strings.Contains(styled.String(), want) {
 			t.Errorf("styled charts lack %q:\n%q", want, styled.String())
 		}
+	}
+}
+
+var notedGig = lines(
+	"The Crown",
+	"Saturday, on at 9",
+	"",
+	"Load in at 6",
+	"",
+	"Set 1",
+	"Jo on fiddle",
+	"grace.txt Eb",
+	"Jo swaps to mandolin",
+	"# ask Jo which mandolin",
+	"( straight in, no gap )",
+	"",
+	"fair.txt",
+	"back at 10:15",
+	"Interval:",
+	"raffle",
+	"Set 2",
+	"wagon wheel.txt G",
+	"(fair.txt is the encore if they ask)",
+)
+
+func TestNotesInTheRunningOrder(t *testing.T) {
+	check(t, runningOrder(t, with(gigSongs, "gig.txt", notedGig)), lines(
+		"The Crown",
+		"Saturday, on at 9",
+		"Load in at 6",
+		"",
+		"Set 1 - 7:40",
+		"     Jo on fiddle",
+		"  1  Amazing Grace     Eb  3:30",
+		"     Jo swaps to mandolin",
+		"     straight in, no gap",
+		"  2  Scarborough Fair  Am  4:10",
+		"     back at 10:15",
+		"",
+		"Interval - no songs",
+		"     raffle",
+		"",
+		"Set 2 - 4:12",
+		"  1  Wagon Wheel       G   4:12",
+		"     fair.txt is the encore if they ask",
+	))
+
+	// Without set headings, what comes before the first song is about the
+	// gig and the rest lies between the songs.
+	check(t, runningOrder(t, with(gigSongs, "gig.txt", lines("The Crown", "Jo on fiddle", "grace.txt", "straight in", "fair.txt"))), lines(
+		"The Crown",
+		"Jo on fiddle",
+		"",
+		"Set - 7:40",
+		"  1  Amazing Grace     G   3:30",
+		"     straight in",
+		"  2  Scarborough Fair  Am  4:10",
+	))
+}
+
+func TestNotesBetweenTheCharts(t *testing.T) {
+	out, errOut, code := charts(t, with(gigSongs, "gig.txt", notedGig))
+	if code != 0 || errOut != "" {
+		t.Fatalf("code %d, stderr %q", code, errOut)
+	}
+	check(t, out, lines(
+		"The Crown",
+		"Saturday, on at 9",
+		"Load in at 6",
+		"",
+		"-- Set 1, song 1 of 2 --",
+		"",
+		"(Jo on fiddle)",
+		"",
+		"Amazing Grace",
+		"Key: Eb (moved from G)",
+		"Length: 3:30",
+		"",
+		" Eb     Ab",
+		"Amazing grace",
+		"",
+		"(Jo swaps to mandolin)",
+		"(straight in, no gap)",
+		"",
+		"-- Set 1, song 2 of 2 --",
+		"",
+		"Scarborough Fair",
+		"Key: Am",
+		"Length: 4:10",
+		"",
+		"Am      G",
+		"Are you going",
+		"",
+		"(back at 10:15)",
+		"",
+		"-- Interval --",
+		"",
+		"(raffle)",
+		"",
+		"-- Set 2, song 1 of 1 --",
+		"",
+		"Wagon Wheel",
+		"Key: G (moved from A)",
+		"Length: 4:12",
+		"",
+		"G       D",
+		"Rock me mama",
+		"",
+		"(fair.txt is the encore if they ask)",
+	))
+
+	// A long note is broken to fit the window like the rest of the chart.
+	long := "Jo swaps to mandolin and Sam moves over to the upright bass"
+	out, _, _ = charts(t, with(gigSongs, "gig.txt", lines("grace.txt", long, "fair.txt")), "-width", "40")
+	if want := "\n(Jo swaps to mandolin and Sam moves\n    over to the upright bass)\n\n-- Song 2 of 2 --\n"; !strings.Contains(out, want) {
+		t.Errorf("charts lack %q:\n%s", want, out)
+	}
+}
+
+func TestWhatCountsAsANote(t *testing.T) {
+	// A line that reads like a song gone wrong is not passed off as a note:
+	// that would drop the song from the night without a word.
+	_, errOut, code := gig(t, with(gigSongs, "gig.txt", lines("Set 1", "grace.txt", "fair.text Em", "grace.txt again if there is time", "more at www.example.com")))
+	if code != 1 {
+		t.Fatalf("code %d", code)
+	}
+	for _, want := range []string{
+		"line 3: there is no song file at fair.text. If the line is a note, put it in round brackets",
+		`line 4: can't tell what "again if there is time" is after grace.txt.`,
+		"line 5: there is no song file at more at www.example.com. If the line is a note",
+	} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+
+	// Round brackets make a note of anything, a set heading included.
+	check(t, runningOrder(t, with(gigSongs, "gig.txt", lines(
+		"(no support act)", "Set 1", "grace.txt", "(grace.txt again if there is time)", "(more at www.example.com)", "(last set)", "(Encore:)", "tune to D", "watch Sam for the ending in A 0:30",
+	))), lines(
+		"no support act",
+		"",
+		"Set 1 - 3:30",
+		"  1  Amazing Grace  G  3:30",
+		"     grace.txt again if there is time",
+		"     more at www.example.com",
+		"     last set",
+		"     Encore:",
+		"     tune to D",
+		"     watch Sam for the ending in A 0:30",
+	))
+
+	var out, errOut2 bytes.Buffer
+	dir := t.TempDir()
+	for name, text := range with(gigSongs, "gig.txt", lines("The Crown", "on at 9", "Set 1", "grace.txt", "straight in")) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run([]string{"-setlist", filepath.Join(dir, "gig.txt")}, nil, &out, &errOut2, screen{styled: true})
+	if want := "\x1b[1;4mThe Crown\x1b[0m\non at 9\n\n"; !strings.HasPrefix(out.String(), want) || !strings.HasSuffix(out.String(), "3:30\n     \x1b[2mstraight in\x1b[0m\n") {
+		t.Errorf("styled running order: %q", out.String())
+	}
+	out.Reset()
+	run([]string{"-setlist", filepath.Join(dir, "gig.txt"), "-charts"}, nil, &out, &errOut2, screen{styled: true})
+	if want := "\x1b[1;4mThe Crown\x1b[0m\non at 9\n\n\x1b[2m-- Set 1, song 1 of 1 --\x1b[0m\n"; !strings.HasPrefix(out.String(), want) || !strings.HasSuffix(out.String(), "\n\n\x1b[2m(straight in)\x1b[0m\n") {
+		t.Errorf("styled charts: %q", out.String())
 	}
 }

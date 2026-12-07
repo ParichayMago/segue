@@ -24,17 +24,20 @@ type gigSong struct {
 	file  string // the song file, as the setlist names it
 	asked string // the key on the setlist's line, if it has one
 	line  int    // the line of the setlist the song is on
+
+	notes []string // what the setlist says between this song and the next
 }
 
 type gigSet struct {
-	name  string // empty for songs listed before any set heading
+	name  string   // empty for songs listed before any set heading
+	notes []string // what the setlist says before the set's first song
 	songs []gigSong
 }
 
 // setlist is a gig: its songs in playing order, divided into sets.
 type setlist struct {
 	title string
-	notes []string // date, venue and the like, from under the title
+	notes []string // date, venue and the like, from before the first set
 	sets  []gigSet
 }
 
@@ -43,10 +46,14 @@ var (
 	wordRE       = regexp.MustCompile(`\S+`)
 	setHeadingRE = regexp.MustCompile(`(?i)^(?:set\s+\S+|(?:first|second|third|fourth|1st|2nd|3rd|4th|last)\s+set|encores?)(?:\s*\([^()]*\))?$`)
 
-	// fileNameRE matches a name with an ending such as ".txt". A line at the
-	// top of a setlist that names no song is the gig's name or a note about
-	// it, unless it looks like this: then it is a song file typed wrong.
+	// fileNameRE matches a name with an ending such as ".txt". A line of a
+	// setlist that names no song is the gig's name or a note, unless it
+	// looks like this: then it is a song file typed wrong.
 	fileNameRE = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]{0,7}$`)
+
+	// bracketNoteRE matches a note written in round brackets, which is how
+	// to write one that would otherwise be read as something else.
+	bracketNoteRE = regexp.MustCompile(`^\(\s*([^()]*?)\s*\)$`)
 )
 
 // parseLength reads how long a song runs: minutes and seconds as in "3:40",
@@ -140,19 +147,19 @@ func (r *setlistReader) isFile(name string) bool {
 func readSetlist(data []byte, dir string) *setlistReader {
 	r := &setlistReader{dir: dir}
 	started := false // past the first line that says anything
-	header := false  // among the notes straight under the title
 	for i, raw := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
 		ln := strings.TrimSpace(raw)
-		if ln == "" {
-			header = false
+		if ln == "" || strings.HasPrefix(ln, "#") {
 			continue
 		}
-		if strings.HasPrefix(ln, "#") {
+		first := !started
+		started = true
+		if m := bracketNoteRE.FindStringSubmatch(ln); m != nil && m[1] != "" {
+			r.note(m[1])
 			continue
 		}
 		if name, ok := setHeading(ln); ok && !r.isFile(ln) {
 			r.list.sets = append(r.list.sets, gigSet{name: name})
-			started, header = true, false
 			continue
 		}
 
@@ -167,21 +174,34 @@ func readSetlist(data []byte, dir string) *setlistReader {
 		// The reading that takes the most off the end is the one to go by
 		// when no file is found: it leaves the name as it was meant.
 		meant := ways[len(ways)-1]
-		switch {
-		case found >= 0:
+		if found >= 0 {
 			r.song(i+1, ways[found])
-			started, header = true, false
-		case !started && !fileNameRE.MatchString(meant.file):
+		} else if wrong := r.wrongSong(meant.file); wrong != "" {
+			r.problem(i+1, "%s", wrong)
+		} else if first {
 			r.list.title = ln
-			started, header = true, true
-		case header && !fileNameRE.MatchString(meant.file):
-			r.list.notes = append(r.list.notes, ln)
-		default:
-			r.problem(i+1, "%s", r.missing(meant.file))
-			started, header = true, false
+		} else {
+			r.note(ln)
 		}
 	}
 	return r
+}
+
+// note adds a note where the setlist has it: after the song before it, at
+// the head of a set that has no songs yet, or among the notes about the gig
+// when no set has begun.
+func (r *setlistReader) note(text string) {
+	if len(r.list.sets) == 0 {
+		r.list.notes = append(r.list.notes, text)
+		return
+	}
+	set := &r.list.sets[len(r.list.sets)-1]
+	if len(set.songs) == 0 {
+		set.notes = append(set.notes, text)
+		return
+	}
+	last := &set.songs[len(set.songs)-1]
+	last.notes = append(last.notes, text)
 }
 
 func (r *setlistReader) problem(line int, format string, a ...any) {
@@ -192,17 +212,24 @@ func (r *setlistReader) notice(line int, format string, a ...any) {
 	r.notices = append(r.notices, fmt.Sprintf("line %d: ", line)+fmt.Sprintf(format, a...))
 }
 
-// missing says what is wrong with a song line that names no file. Where the
-// line starts with the name of one, the trouble is what comes after it.
-func (r *setlistReader) missing(name string) string {
+// wrongSong tells a song's line that has gone wrong from a note. A line that
+// names no song file is a note, except in two cases: it starts with the name
+// of a song file, so the trouble is what comes after, or it reads like the
+// name of a file, so the name is mistyped. Passing those off as notes would
+// drop a song from the night without a word. For them wrongSong says what is
+// wrong; for a note it returns nothing.
+func (r *setlistReader) wrongSong(name string) string {
 	words := wordRE.FindAllStringIndex(name, -1)
 	for n := len(words) - 2; n >= 0; n-- {
 		if file := name[:words[n][1]]; r.isFile(file) {
-			return fmt.Sprintf("can't tell what %q is after %s; a song's line goes like \"%s Eb 3:40\", with its key and then its length, either of which can be left out",
+			return fmt.Sprintf("can't tell what %q is after %s. A song's line is the file, then the key, then the length, as in \"%s Eb 3:40\"; a note that starts with a file's name goes in round brackets",
 				strings.TrimSpace(name[words[n][1]:]), file, file)
 		}
 	}
-	return "there is no song file at " + r.path(name)
+	if fileNameRE.MatchString(name) {
+		return "there is no song file at " + r.path(name) + ". If the line is a note, put it in round brackets"
+	}
+	return ""
 }
 
 // song reads the file a line of the setlist names and adds the song to the
@@ -323,7 +350,8 @@ const unknownMark = "?"
 
 // renderSetlist draws the running order: each set under its name and time,
 // its songs numbered, with the key and the length of each in columns that
-// line up down the whole gig.
+// line up down the whole gig. The setlist's notes stand where it has them,
+// without a number, under the titles.
 func renderSetlist(l setlist, st style) string {
 	pad := func(s string, width int) string {
 		return strings.Repeat(" ", max(width-utf8.RuneCountInString(s), 0))
@@ -362,10 +390,17 @@ func renderSetlist(l setlist, st style) string {
 			b.WriteByte('\n')
 		}
 		b.WriteString(st.section(set.heading()) + "\n")
+		notes := func(notes []string) {
+			for _, n := range notes {
+				b.WriteString("  " + pad("", numW) + "  " + st.faint(n) + "\n")
+			}
+		}
+		notes(set.notes)
 		for i, s := range set.songs {
 			num, key, length := strconv.Itoa(i+1), keyOf(s), lengthOf(s)
 			b.WriteString("  " + pad(num, numW) + num + "  " + s.title + pad(s.title, titleW) +
 				"  " + st.chord(key) + pad(key, keyW) + "  " + pad(length, lengthW) + length + "\n")
+			notes(s.notes)
 		}
 	}
 	return b.String()
@@ -383,10 +418,14 @@ func (g gigSong) plan() (plan, error) {
 }
 
 // renderCharts draws the chart of every song in playing order, each under a
-// line saying where in the night it comes. problems lists the songs whose
-// charts can't be drawn; notices are caveats about the ones that can.
+// line saying where in the night it comes, with the gig's name and notes at
+// the top. A note in the setlist is shown in round brackets, as a comment in
+// a song is, after the chart of the song it follows; notes before the first
+// song of a set go under that song's line, so they read as part of the set.
+// problems lists the songs whose charts can't be drawn; notices are caveats
+// about the ones that can.
 func renderCharts(l setlist, st style, width int) (out string, problems, notices []string) {
-	var b strings.Builder
+	r := &renderer{st: st, width: width, blank: true}
 	said := map[string]bool{}
 	notice := func(text string) {
 		// A song played twice has the same said about it once.
@@ -395,7 +434,26 @@ func renderCharts(l setlist, st style, width int) (out string, problems, notices
 			notices = append(notices, text)
 		}
 	}
+	place := func(text string) {
+		r.gap()
+		r.text("-- "+text+" --", st.faint)
+		r.gap()
+	}
+	notes := func(notes []string) {
+		for _, n := range notes {
+			r.text("("+n+")", st.faint)
+		}
+	}
+
+	r.text(l.title, st.title)
+	for _, n := range l.notes {
+		r.text(n, func(s string) string { return s })
+	}
 	for _, set := range l.sets {
+		if len(set.songs) == 0 && len(set.notes) > 0 {
+			place(set.name)
+			notes(set.notes)
+		}
 		for i, g := range set.songs {
 			p, err := g.plan()
 			if err != nil {
@@ -408,18 +466,24 @@ func renderCharts(l setlist, st style, width int) (out string, problems, notices
 			if text := unreadReport(g.song, g.file); text != "" {
 				notice(text)
 			}
-			place := fmt.Sprintf("Song %d of %d", i+1, len(set.songs))
 			if set.name != "" {
-				place = fmt.Sprintf("%s, song %d of %d", set.name, i+1, len(set.songs))
+				place(fmt.Sprintf("%s, song %d of %d", set.name, i+1, len(set.songs)))
+			} else {
+				place(fmt.Sprintf("Song %d of %d", i+1, len(set.songs)))
 			}
-			if b.Len() > 0 {
-				b.WriteByte('\n')
+			if i == 0 && len(set.notes) > 0 {
+				notes(set.notes)
+				r.gap()
 			}
-			b.WriteString(st.faint("-- "+place+" --") + "\n\n")
-			b.WriteString(renderChart(g.song, p.keyLine, p.keys, st, width))
+			r.out.WriteString(renderChart(g.song, p.keyLine, p.keys, st, width))
+			r.blank = false
+			if len(g.notes) > 0 {
+				r.gap()
+				notes(g.notes)
+			}
 		}
 	}
-	return b.String(), problems, notices
+	return r.out.String(), problems, notices
 }
 
 // showSetlist prints the running order for the setlist named by -setlist,

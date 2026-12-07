@@ -47,7 +47,9 @@ the words. SONG can be - to read the song from standard input.
 A setlist is plain text too: a line such as "Set 1" to open each set, and
 under it a line for each song in playing order, giving its song file and
 the key for the night, as in "amazing-grace.txt Eb". The time of a set is
-added up from a "Length: 3:40" line near the top of each song file.
+added up from a "Length: 3:40" line near the top of each song file. Any
+other line is a note, such as "Jo swaps to mandolin", and is shown where
+it stands, in the running order and between the charts.
 `
 
 func main() {
