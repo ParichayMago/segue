@@ -309,6 +309,8 @@ More (screen 1 of 3)     Set 1, song 1 of 1
   a song that gives any, share the row under the title:
   `Capo: 2   Tempo: 96   Time: 6/8`. In a window too narrow for either row,
   each thing has a row of its own.
+- A direction in a song, such as `(let ring)`, is as plain as the words,
+  where `-charts` has the ones written as `{comment: let ring}` faint.
 - The bottom row says what is coming. `More (screen 1 of 3)` means the song
   goes on past this screen. On the last screen of a song it names the next
   one and its key, `Next: Scarborough Fair, Em`, with the set where that

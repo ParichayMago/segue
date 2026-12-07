@@ -637,6 +637,41 @@ func TestJumpingFromSongToSong(t *testing.T) {
 	}
 }
 
+// A direction in a song is as plain as the words on stage, however the song
+// file writes it, and the printed chart has it as before.
+func TestDirectionsInASongArePlainOnStage(t *testing.T) {
+	song := lines(
+		"Harbour Road",
+		"Key: G",
+		"",
+		"Verse 1",
+		"[G]Down the harbour [C]road",
+		"{comment: let ring}",
+		"(slow down)",
+		"{ci: softly, and a good deal slower than you think it wants}",
+		"G  D  Em  C  (hold)",
+	)
+	p := playerFor(t, with(gigSongs, "harbour.txt", song, "gig.txt", "Harbour Road\n"), style{on: true}, 40, 16)
+	p.move(onward)
+	check(t, window(t, p.frame(), 16), lines(
+		"\x1b[1;4mHarbour Road\x1b[0m   Key: G",
+		"",
+		"\x1b[1m[Verse 1]\x1b[0m",
+		"\x1b[1mG\x1b[0m                \x1b[1mC\x1b[0m",
+		"Down the harbour road",
+		"(let ring)",
+		"(slow down)",
+		"(softly, and a good deal slower than",
+		"    you think it wants)",
+		"\x1b[1mG\x1b[0m  \x1b[1mD\x1b[0m  \x1b[1mEm\x1b[0m  \x1b[1mC\x1b[0m  (hold)",
+		"\x1b[7mEnd of the gig"+strings.Repeat(" ", 14)+"Song 1 of 1\x1b[0m",
+	))
+	out, _, _ := renderCharts(p.list, style{on: true}, 39)
+	if !strings.Contains(out, "\x1b[2m(let ring)\x1b[0m\n(slow down)\n\x1b[2m(softly, and a good deal slower than\x1b[0m\n") {
+		t.Errorf("printed chart:\n%q", out)
+	}
+}
+
 func TestLastRowOfThePlayer(t *testing.T) {
 	// Where there is room, the last row also says which song this is.
 	p := playerFor(t, playSongs, style{}, 60, 10)

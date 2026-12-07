@@ -59,6 +59,7 @@ type renderer struct {
 	width int // longest line to write; 0 for no limit
 	rows  []row
 	blank bool // the last thing written was a blank line, or nothing yet
+	stage bool // the chart is for playing from: nothing in the song is drawn faint
 	hold  hold // how the next row written holds to the one before it
 	src   int  // how many lines have been drawn, whatever they came to
 }
@@ -119,9 +120,11 @@ const stageGap = "   "
 // that the first verse comes up under it. What isn't played from is left
 // out: the lines under the title, such as the band, and the length. The
 // capo, tempo and time share a row of their own if the song gives any. In a
-// window too narrow for a row of these, each has its own.
+// window too narrow for a row of these, each has its own. A direction in the
+// song, which a printed chart has faint, is as plain as the words, since
+// faint is the first thing lost from across a stage.
 func stageRows(s *song, key string, keys keyMap, st style, width int) []row {
-	r := &renderer{t: keys.main, st: st, width: width, blank: true}
+	r := &renderer{t: keys.main, st: st, width: width, blank: true, stage: true}
 	plain := func(s string) string { return s }
 	fits := func(texts ...string) bool {
 		n := -len(stageGap)
@@ -178,7 +181,11 @@ func (r *renderer) body(s *song, keys keyMap) []row {
 			r.text("["+ln.text+"]", st.section)
 			r.hold = fixed
 		case commentLine:
-			r.text("("+ln.text+")", st.faint)
+			dress := st.faint
+			if r.stage {
+				dress = func(s string) string { return s }
+			}
+			r.text("("+ln.text+")", dress)
 		case verbatimLine:
 			r.src++
 			r.line(ln.text)
