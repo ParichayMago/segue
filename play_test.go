@@ -221,6 +221,7 @@ func TestKeysThatMoveThePlayer(t *testing.T) {
 		{"arrows as some terminals send them", []string{"\x1bOA\x1bOB", "\x1bO", "C"}, []move{back, onward, onward}},
 		{"Home and End", []string{"\x1b[H\x1b[F\x1b[1~\x1b[4~\x1b[7~\x1b[8~\x1bOH\x1bOF"}, []move{toStart, toEnd, toStart, toEnd, toStart, toEnd, toStart, toEnd}},
 		{"Space, Enter and Backspace", []string{" \r\x7f\b"}, []move{onward, onward, back, back}},
+		{"n and p", []string{"n", "N", "p", "P"}, []move{skip, skip, skipBack, skipBack}},
 		{"q and Ctrl-C", []string{"q", "Q", "\x03"}, []move{leave, leave, leave}},
 		{"keys that mean nothing here", []string{"x\x1b[2~\x1b[15~\x1bOP\tz"}, nil},
 		{"Esc, then a key", []string{"\x1b", " "}, []move{onward}},
@@ -346,8 +347,10 @@ func TestPlayingTheGig(t *testing.T) {
 			"The Crown",
 			"doors at 8",
 			"",
-			"Page Down moves on, Page Up goes back,",
-			"    q leaves",
+			"Page Down moves on, Page Up goes back",
+			"n jumps to the next song, p to the one",
+			"    before",
+			"q leaves",
 			"-- Set 1 next: Amazing Grace, Eb --",
 		),
 		lines(
@@ -560,8 +563,10 @@ func TestNotesAreTheBoldestThingOnStage(t *testing.T) {
 		}
 	}
 	want := []string{
-		"\x1b[2mPage Down moves on, Page Up goes back,\x1b[0m",
-		"    \x1b[2mq leaves\x1b[0m",
+		"\x1b[2mPage Down moves on, Page Up goes back\x1b[0m",
+		"\x1b[2mn jumps to the next song, p to the one\x1b[0m",
+		"    \x1b[2mbefore\x1b[0m",
+		"\x1b[2mq leaves\x1b[0m",
 		"\x1b[1;7m(capo off, and Jo swaps to mandolin for\x1b[0m",
 		"    \x1b[1;7mthe whole of this set)\x1b[0m",
 		"\x1b[1;7m(capo 2)\x1b[0m",
@@ -585,6 +590,53 @@ func TestNotesAreTheBoldestThingOnStage(t *testing.T) {
 	}
 }
 
+// A song that is dropped is passed over with one key, from whichever of its
+// screens is showing, and another key goes back a song.
+func TestJumpingFromSongToSong(t *testing.T) {
+	p := playerFor(t, playSongs, style{}, 40, 10)
+	// top does what the keys ask and gives the first row then on the screen.
+	top := func(moves ...move) string {
+		t.Helper()
+		for _, m := range moves {
+			p.move(m)
+		}
+		return strings.SplitN(window(t, p.frame(), p.h), "\n", 2)[0]
+	}
+	steps := []struct {
+		name  string
+		moves []move
+		want  string
+	}{
+		{"from the gig's name to the first song", []move{skip}, "Amazing Grace   Key: Eb"},
+		{"to the second", []move{skip}, "The Long Road   Key: D"},
+		{"on to its second screen", []move{onward}, "[Verse 2]"},
+		{"back a song from there", []move{skipBack}, "Amazing Grace   Key: Eb"},
+		{"and on a song", []move{skip}, "The Long Road   Key: D"},
+		{"from its second screen to what follows it, a break", []move{onward, skip}, "Break - 20:00"},
+		{"back to the start of the song, not its last screen", []move{skipBack}, "The Long Road   Key: D"},
+		{"past the break to the encore", []move{skip, skip}, "(Jo swaps to mandolin)"},
+		{"no further than the last song", []move{skip}, "(Jo swaps to mandolin)"},
+		{"back to the break", []move{skipBack}, "Break - 20:00"},
+		{"back to the gig's name", []move{skipBack, skipBack, skipBack}, "The Crown"},
+		{"and no further", []move{skipBack}, "The Crown"},
+	}
+	for _, step := range steps {
+		if got := top(step.moves...); got != step.want {
+			t.Fatalf("%s: the screen starts %q, want %q", step.name, got, step.want)
+		}
+	}
+
+	// Nothing is drawn again for a jump that goes nowhere, and one that
+	// lands on the first screen of a part with several starts at its top.
+	if p.move(skipBack) || !p.move(toEnd) || p.move(skip) {
+		t.Error("a jump with nowhere to go says the screen changed")
+	}
+	p = playerFor(t, playSongs, style{}, 40, 4)
+	if top(onward) == "The Crown" || top(skipBack) != "The Crown" {
+		t.Errorf("p on a later screen of the gig's name and notes leaves %q at the top", top())
+	}
+}
+
 func TestLastRowOfThePlayer(t *testing.T) {
 	// Where there is room, the last row also says which song this is.
 	p := playerFor(t, playSongs, style{}, 60, 10)
@@ -603,8 +655,8 @@ func TestLastRowOfThePlayer(t *testing.T) {
 	p.move(onward)
 	rows = strings.Split(window(t, p.frame(), 10), "\n")
 	check(t, rows[len(rows)-2], "\x1b[7mNext: The Long Road, D \x1b[0m")
-	p = playerFor(t, playSongs, style{on: true}, 20, 10)
-	rows = strings.Split(window(t, p.frame(), 10), "\n")
+	p = playerFor(t, playSongs, style{on: true}, 20, 14)
+	rows = strings.Split(window(t, p.frame(), 14), "\n")
 	check(t, rows[len(rows)-2], "\x1b[7mSet 1 next: Amazing\x1b[0m")
 }
 

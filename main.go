@@ -42,7 +42,8 @@ Options:
   -charts      with -setlist, show the charts of its songs in playing order
                instead, each moved to the key the setlist gives it
   -play        with -setlist, show those charts full screen, one screenful
-               at a time: Page Down moves on, Page Up goes back, q leaves
+               at a time: Page Down moves on, Page Up goes back, n jumps to
+               the next song, p to the one before, q leaves
 
 A song file is plain text: lyrics with chords either in square brackets
 inside the line ("A[G]mazing [C]grace") or on a line of their own above

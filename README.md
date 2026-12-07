@@ -295,6 +295,11 @@ More (screen 1 of 3)     Set 1, song 1 of 1
   also move on, and Backspace and the up and left arrows go back. Home goes
   to the start of the night and End to its last screen. `q` leaves, and the
   window is as it was before.
+- `n` jumps to the start of the next song, for when one is dropped, and `p`
+  to the start of the song before the one on the screen. A break between
+  sets is a stop on the way in both directions, so dropping the last song
+  of a set brings up the break and not the set after it. `n` does nothing
+  in the last song of the night.
 - It opens on the gig's name and notes. After that every song starts on a
   screen of its own, and so does a break between sets. Page Down on the last
   screen of the night does nothing.

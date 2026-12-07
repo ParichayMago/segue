@@ -93,6 +93,8 @@ const (
 	back
 	toStart
 	toEnd
+	skip     // to the start of the next song
+	skipBack // to the start of the song before
 	leave
 )
 
@@ -117,6 +119,10 @@ func (k *keyReader) read(data []byte) []move {
 				add(onward)
 			case 0x7f, '\b':
 				add(back)
+			case 'n', 'N':
+				add(skip)
+			case 'p', 'P':
+				add(skipBack)
 			case 'q', 'Q', 0x03: // 0x03 is Ctrl-C
 				add(leave)
 			}
@@ -203,7 +209,12 @@ type player struct {
 	part, screen int // what is on show: which part, and which screen of it
 }
 
-const playKeys = "Page Down moves on, Page Up goes back, q leaves"
+// playKeys is said on the screen the player opens on.
+var playKeys = []string{
+	"Page Down moves on, Page Up goes back",
+	"n jumps to the next song, p to the one before",
+	"q leaves",
+}
 
 // layout fits the charts to a window w letters wide and h rows high. The
 // last row is kept for the line that says what comes next. What was at the
@@ -223,7 +234,9 @@ func (p *player) layout(w, h int) {
 	r := blank()
 	r.add(head)
 	r.gap()
-	r.text(playKeys, p.st.faint)
+	for _, keys := range playKeys {
+		r.text(keys, p.st.faint)
+	}
 	p.parts = []playPart{{gigPart: gigPart{rows: r.rows}}}
 	for _, part := range parts {
 		if !part.song {
@@ -277,6 +290,14 @@ func (p *player) move(m move) bool {
 	case toEnd:
 		p.part = len(p.parts) - 1
 		p.screen = len(p.parts[p.part].screens) - 1
+	case skip:
+		// A break between sets is a stop on the way, so that dropping the
+		// last song of a set doesn't pass over the break and its notes.
+		if p.part+1 < len(p.parts) {
+			p.part, p.screen = p.part+1, 0
+		}
+	case skipBack:
+		p.part, p.screen = max(p.part-1, 0), 0
 	}
 	return p.part != part || p.screen != screen
 }
