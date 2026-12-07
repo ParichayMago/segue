@@ -1,13 +1,15 @@
 # segue
 
 Shows a song file as a chord chart in the terminal, with the chords over the
-words, and moves the song to another key.
+words, and moves the song to another key. Given the setlist for a gig, it
+prints the running order with the time of each set.
 
 ```
 $ segue examples/amazing-grace.txt -key Eb
 Amazing Grace
 John Newton
 Key: Eb (moved from G)
+Length: 3:30
 
 [Verse 1]
  Eb     Eb7        Ab        Eb
@@ -24,6 +26,7 @@ segue SONG -key Eb             show it in the key of E flat
 segue SONG -up 2               show it 2 semitones higher
 segue SONG -down 3             show it 3 semitones lower
 segue SONG -key Eb -save NEW   write the song file itself in the new key
+segue -setlist GIG             show the running order for a gig
 ```
 
 - `-key` takes names like `G`, `Eb`, `F#m`. For a song in a minor key, `-key C`
@@ -77,7 +80,9 @@ Also understood:
 
 - A title on the first line, with the artist or other notes on the lines
   straight after it.
-- `Key: G`, `Capo: 2`, `Tempo: 90` and `Time: 3/4` lines near the top.
+- `Key: G`, `Capo: 2`, `Tempo: 90`, `Time: 3/4` and `Length: 3:40` lines near
+  the top. The length is how long the song runs, in minutes and seconds; it
+  is what the time of a set is added up from.
 - Headings such as `Verse 1`, `Chorus:` or `[Bridge]`, and chords after a
   heading, as in `Intro: G  C  D`. A heading with more to it, such as
   `Last chorus`, `Guitar solo` or `Verse 3 (quiet)`, is read as one when it
@@ -89,8 +94,56 @@ Also understood:
 - Slash chords (`D/F#`) and the usual extensions (`Am7`, `Gsus4`, `Cmaj7#11`).
 - Chords in square brackets typed in lower case (`[bm]`, `[D/f#]`). The chart
   shows them in capitals; a saved file keeps them the way they were typed.
-- ChordPro directives such as `{title: ...}`, `{key: G}`, `{comment: ...}` and
-  `{start_of_chorus}`.
+- ChordPro directives such as `{title: ...}`, `{key: G}`, `{duration: 3:40}`,
+  `{comment: ...}` and `{start_of_chorus}`.
+
+## Setlists
+
+A setlist is a plain text file for one gig: the songs in playing order, each
+with the key it is in that night. This is [examples/saturday.txt](examples/saturday.txt):
+
+```
+Saturday at the Crown
+
+Set 1
+amazing-grace.txt      Eb
+
+Set 2
+scarborough-fair.txt   Em   4:10
+```
+
+```
+$ segue -setlist examples/saturday.txt
+Saturday at the Crown
+
+Set 1 - 3:30
+  1  Amazing Grace     Eb  3:30
+
+Set 2 - 4:10
+  1  Scarborough Fair  Em  4:10
+```
+
+- Each song is a line naming its song file, then the key for the night, then
+  the length, with spaces between. The key and the length can both be left
+  out. Song files are looked for in the folder the setlist is in.
+- The key is read the way `-key` reads it: `C` for a song in a minor key
+  means C minor, and `A#` comes out as Bb. With no key on the line, the song
+  is listed in the key its file says it is in.
+- The time of a set is the lengths of its songs added up, with nothing
+  allowed for the gaps between them. A song's length comes from the
+  `Length:` line in its file; a length on the setlist's line is used instead,
+  for a night when the song runs longer or shorter.
+- A `?` stands where nothing gives a song's key or its length. A set with
+  such songs says how many its time leaves out:
+  `Set 2 - 41:20 and 1 song with no length`.
+- A set starts at a line such as `Set 1`, `Second set` or `Encore`. Any other
+  name works in square brackets or with a colon after it: `[Acoustic]`,
+  `Late show:`. Songs listed before any such line make one set.
+- The first line is the name of the gig, unless it is a set or a song, and
+  the lines straight after it are notes such as the date. Both are optional.
+- Blank lines and lines starting with `#` are skipped.
+- If a line names a file that isn't there, or a key the song can't be in,
+  segue lists every such line with its number and prints no running order.
 
 ## Building
 

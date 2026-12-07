@@ -2,6 +2,7 @@ package main
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -63,6 +64,9 @@ type song struct {
 	meta    []metaItem
 	lines   []line
 
+	// lengthText is how long the song runs, as the file gives it ("3:40").
+	lengthText string
+
 	// The song is divided into parts at headings and blank lines, numbered
 	// from 0. A part can sit in a key of its own, as a last chorus does
 	// when it lifts a half step; keyChanges holds the keys the file itself
@@ -109,7 +113,7 @@ const sectionWords = `intro|verse|chorus|pre[- ]?chorus|post[- ]?chorus|bridge|o
 
 var (
 	directiveRE      = regexp.MustCompile(`^\s*\{\s*([^:}\s]+)\s*(?::\s*(.*?))?\s*\}\s*$`)
-	metaRE           = regexp.MustCompile(`^\s*(?i:(title|artist|by|key|capo|tempo|bpm|time))\s*:\s*(.*?)\s*$`)
+	metaRE           = regexp.MustCompile(`^\s*(?i:(title|artist|by|key|capo|tempo|bpm|time|length|duration))\s*:\s*(.*?)\s*$`)
 	bracketRE        = regexp.MustCompile(`\[([^\[\]]*)\]`)
 	bracketLineRE    = regexp.MustCompile(`^\[([^\[\]]+)\]$`)
 	bareSectionRE    = regexp.MustCompile(`(?i)^(?:` + sectionWords + `)(?:\s+\d+)?(?:\s*\(?(?:x\s?\d+|\d+\s?x)\)?)?\s*:?$`)
@@ -592,6 +596,11 @@ func (p *parser) setMeta(idx int, name, value string, from, to int) {
 		s.meta = append(s.meta, metaItem{"Tempo", value})
 	case "time":
 		s.meta = append(s.meta, metaItem{"Time", value})
+	case "length", "duration":
+		if value != "" {
+			s.lengthText = value
+			s.meta = append(s.meta, metaItem{"Length", value})
+		}
 	}
 }
 
@@ -607,6 +616,12 @@ func (p *parser) directive(idx int, name, value string, from, to int) {
 	}
 	switch name {
 	case "title", "t", "artist", "subtitle", "st", "key", "capo", "tempo", "time":
+		p.setMeta(idx, name, value, from, to)
+	case "duration":
+		// ChordPro also allows a bare number here, meaning seconds.
+		if n, err := strconv.Atoi(value); err == nil && n >= 0 {
+			value = formatLength(n)
+		}
 		p.setMeta(idx, name, value, from, to)
 	case "comment", "c", "comment_italic", "ci", "comment_box", "cb":
 		p.preamble = false

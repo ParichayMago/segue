@@ -31,6 +31,17 @@ func chart(t *testing.T, song string, args ...string) string {
 
 func lines(s ...string) string { return strings.Join(s, "\n") + "\n" }
 
+// exampleSongs lists the song files in examples, which also holds a setlist.
+func exampleSongs(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("examples/*.txt")
+	files = slices.DeleteFunc(files, func(f string) bool { return filepath.Base(f) == "saturday.txt" })
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no example songs found: %v", err)
+	}
+	return files
+}
+
 func check(t *testing.T, got, want string) {
 	t.Helper()
 	if got != want {
@@ -558,10 +569,7 @@ func TestBreakingOtherKindsOfLine(t *testing.T) {
 // Whatever the width, breaking lines must neither lose nor add anything, and
 // must keep within the window when the song has no word wider than it.
 func TestBreakingKeepsEverything(t *testing.T) {
-	files, err := filepath.Glob("examples/*.txt")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no example songs found: %v", err)
-	}
+	files := exampleSongs(t)
 	words := func(chart string) []string {
 		w := strings.Fields(chart)
 		sort.Strings(w)
@@ -1059,10 +1067,7 @@ func TestSaveKeepsChordsOverTheirWords(t *testing.T) {
 // A saved song must read back as the same chart the screen showed, in every
 // key, for both ways of writing chords.
 func TestSavedSongMatchesChart(t *testing.T) {
-	files, err := filepath.Glob("examples/*.txt")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no example songs found: %v", err)
-	}
+	files := exampleSongs(t)
 	body := func(chart string) string {
 		var keep []string
 		for _, ln := range strings.Split(chart, "\n") {

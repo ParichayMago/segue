@@ -18,6 +18,8 @@ const usage = `segue shows a song file as a chord chart and moves it to other ke
   segue SONG -up 2               show it 2 semitones higher
   segue SONG -down 3             show it 3 semitones lower
   segue SONG -key Eb -save NEW   write the song file itself in the new key
+  segue -setlist GIG             show the running order for a gig, with the
+                                 key of each song and the time of each set
 
 Options:
   -key KEY     the key to move the song to, such as G, Eb or F#m
@@ -31,10 +33,16 @@ Options:
   -replace     with -save, write over FILE if it is already there
   -width N     break long lines to fit a window N letters wide; left out,
                the width of the terminal window is used
+  -setlist GIG show the running order for the setlist in the file GIG
 
 A song file is plain text: lyrics with chords either in square brackets
 inside the line ("A[G]mazing [C]grace") or on a line of their own above
 the words. SONG can be - to read the song from standard input.
+
+A setlist is plain text too: a line such as "Set 1" to open each set, and
+under it a line for each song in playing order, giving its song file and
+the key for the night, as in "amazing-grace.txt Eb". The time of a set is
+added up from a "Length: 3:40" line near the top of each song file.
 `
 
 func main() {
@@ -73,6 +81,7 @@ type options struct {
 	key, from, save string
 	replace         bool
 	up, down, width int
+	setlist         string
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) int {
@@ -91,6 +100,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 	fs.IntVar(&opts.up, "up", 0, "")
 	fs.IntVar(&opts.down, "down", 0, "")
 	fs.IntVar(&opts.width, "width", 0, "")
+	fs.StringVar(&opts.setlist, "setlist", "", "")
 
 	// The flag package stops at the first file name; keep going so options
 	// can follow the song, as in "segue song.txt -key D".
@@ -110,6 +120,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, scr screen) i
 		rest = rest[1:]
 	}
 	switch {
+	case opts.setlist != "" && len(files) > 0:
+		return fail(2, "-setlist goes without a song file (got %q); the songs are the ones the setlist names", files)
+	case opts.setlist != "" && fs.NFlag() > 1:
+		return fail(2, "-setlist goes without other options; the key for each song is written in the setlist")
+	case opts.setlist != "":
+		return showSetlist(opts.setlist, stdin, stdout, stderr, style{on: scr.styled})
 	case len(files) == 0:
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -237,24 +253,38 @@ func (p plan) moved(old key) key {
 	return k
 }
 
+// keySource says how the key a song is written in came to be known.
+type keySource int
+
+const (
+	unknown keySource = iota
+	guessed
+	stated
+)
+
+// writtenKey finds the key the song file is written in: the one the file
+// names or, failing that, a guess from its chords.
+func (s *song) writtenKey() (key, keySource) {
+	if k, _, ok := parseKey(s.keyText); ok && s.keyText != "" {
+		return k, stated
+	}
+	if k, ok := guessKey(s.chords()); ok {
+		return k, guessed
+	}
+	return key{}, unknown
+}
+
 func makePlan(s *song, opts options) (plan, error) {
 	var p plan
-	const (
-		unknown = iota
-		guessed
-		stated
-	)
-	source := unknown
+	var source keySource
 	if opts.from != "" {
 		k, _, ok := parseKey(opts.from)
 		if !ok {
 			return p, fmt.Errorf("-from %q isn't a key; try something like G, Eb or F#m", opts.from)
 		}
 		p.from, source = k, stated
-	} else if k, _, ok := parseKey(s.keyText); ok && s.keyText != "" {
-		p.from, source = k, stated
-	} else if k, ok := guessKey(s.chords()); ok {
-		p.from, source = k, guessed
+	} else {
+		p.from, source = s.writtenKey()
 	}
 	p.to = p.from
 
