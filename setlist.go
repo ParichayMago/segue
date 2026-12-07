@@ -214,9 +214,27 @@ type shelfSong struct {
 // can hold recordings and scans beside its song files.
 const maxSongFile = 1 << 20
 
+// accents lists, after each plain letter or pair of letters, the lower-case
+// letters that are typed as it when the accent is left off.
+const accents = "a àáâãäåāăą|ae æ|c çćĉċč|d ďđð|e èéêëēĕėęě|g ĝğġģ|h ĥħ|i ìíîïĩīĭįı|j ĵ|k ķ|l ĺļľŀł|" +
+	"n ñńņňŉ|o òóôõöøōŏő|oe œ|r ŕŗř|s śŝşšș|ss ß|t ţťŧț|th þ|u ùúûüũūŭůűų|w ŵ|y ýÿŷ|z źżž"
+
+// unaccented gives the plain letters for an accented one.
+var unaccented = func() map[rune]string {
+	m := map[rune]string{}
+	for _, group := range strings.Split(accents, "|") {
+		plain, letters, _ := strings.Cut(group, " ")
+		for _, r := range letters {
+			m[r] = plain
+		}
+	}
+	return m
+}()
+
 // plainName reduces a title to what has to agree for it to name a song:
-// its letters and digits, whatever their case, and sharps. "Don't Stop",
-// "dont stop" and "DON'T  STOP" are all one name.
+// its letters and digits, whatever their case or accents, and sharps.
+// "Don't Stop", "dont stop" and "DON'T  STOP" are all one name, and so are
+// "Café Window" and "cafe window".
 func plainName(s string) string {
 	var b strings.Builder
 	gap := false
@@ -227,7 +245,11 @@ func plainName(s string) string {
 				b.WriteByte(' ')
 			}
 			gap = false
-			b.WriteRune(r)
+			if plain, ok := unaccented[r]; ok {
+				b.WriteString(plain)
+			} else {
+				b.WriteRune(r)
+			}
 		case unicode.IsSpace(r):
 			gap = true
 		}

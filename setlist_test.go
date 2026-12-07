@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // gig writes the given files into a fresh folder and runs segue -setlist on
@@ -856,6 +857,19 @@ func TestSongsNamedByTitle(t *testing.T) {
 		"grace.txt",
 		"words.txt",
 	))
+	// A title is found whether or not its accents are typed, and whether
+	// or not the song file has them.
+	accented := with(titledSongs,
+		"cafe.txt", "Café Window\nKey: C\nLength: 3:00\n\n[C]At the [F]window\n",
+		"senorita.txt", "Senorita\nKey: Am\nLength: 3:00\n\n[Am]La [Dm]la\n",
+		"gig.txt", lines("cafe window D", "Café Window", "CAFE\u0301 WINDOW", "Señorita"))
+	check(t, runningOrder(t, accented), lines(
+		"Set - 12:00",
+		"  1  Café Window  D   3:00",
+		"  2  Café Window  C   3:00",
+		"  3  Café Window  C   3:00",
+		"  4  Senorita     Am  3:00",
+	))
 	check(t, runningOrder(t, files), lines(
 		"The Crown",
 		"",
@@ -935,6 +949,13 @@ func TestTitlesThatCannotBeGoneBy(t *testing.T) {
 		`  line 10: can't tell what "Now" is after Dont Stop`+song("Dont Stop"),
 	))
 
+	// Close to a title after its accents are set aside still counts as a
+	// slip.
+	_, errOut, _ = gig(t, with(titledSongs, "cafe.txt", "Café Window\nKey: C\n\n[C]At the [F]window\n", "gig.txt", "cafe windw D\n"))
+	if !strings.Contains(errOut, `line 1: there is no song called "cafe windw"; the nearest is Café Window`) {
+		t.Errorf("stderr %q", errOut)
+	}
+
 	// The gig's own name is not taken for a song because an older setlist
 	// in the folder starts with the same line, though a song's title would
 	// be: there the song is what was meant.
@@ -955,9 +976,31 @@ func TestPlainNameAndEditDistance(t *testing.T) {
 		{"Blues in C#", "blues in c#"},
 		{"harbour-road.txt", "harbourroadtxt"},
 		{"...", ""},
+		{"Café Window", "cafe window"},
+		{"CAFÉ WINDOW", "cafe window"},
+		// The accent typed as a mark of its own after the letter.
+		{"Cafe\u0301 Window", "cafe window"},
+		{"Señorita Ångström's Über-Straße", "senorita angstroms uberstrasse"},
+		{"Łódź Œuvre Ærø İstanbul", "lodz oeuvre aero istanbul"},
+		{"Dvořák № 7", "dvorak 7"},
 	} {
 		if got := plainName(tt.name); got != tt.want {
 			t.Errorf("plainName(%q) = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	// Every letter in the table is one accented lower-case letter, listed
+	// once, and stands for plain ones.
+	seen := map[rune]bool{}
+	for _, group := range strings.Split(accents, "|") {
+		plain, letters, ok := strings.Cut(group, " ")
+		if !ok || plain == "" || letters == "" || strings.Trim(plain, "abcdefghijklmnopqrstuvwxyz") != "" {
+			t.Errorf("accents group %q", group)
+		}
+		for _, r := range letters {
+			if r < 0x80 || !unicode.IsLetter(r) || unicode.ToLower(r) != r || seen[r] {
+				t.Errorf("accents group %q: letter %q", group, r)
+			}
+			seen[r] = true
 		}
 	}
 	for _, tt := range []struct {

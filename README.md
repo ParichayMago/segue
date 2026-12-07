@@ -140,9 +140,10 @@ Done at 9:42, 1:47:20 before 11:30
 - Each song is a line naming the song, then the key for the night, then the
   length, with spaces between. The key and the length can both be left out.
 - A song is named by its title, as its song file gives it, or by its file:
-  `Amazing Grace Eb` or `amazing-grace.txt Eb`. Capitals, punctuation and
-  spacing in a title don't matter, so `amazing grace` will do. Song files
-  are looked for in the folder the setlist is in.
+  `Amazing Grace Eb` or `amazing-grace.txt Eb`. Capitals, accents,
+  punctuation and spacing in a title don't matter, so `amazing grace` will
+  do, and `cafe window` finds Café Window. Song files are looked for in the
+  folder the setlist is in.
 - Two cases need the file's name. When two song files have the same title,
   as after saving a copy in another key, segue asks which you mean. And a
   song file with words only, no chords, can't be named by its title, since
