@@ -287,7 +287,7 @@ That saved a wretch like me
 I once was lost, but now am found
     Cm         Bb    Eb
 Was blind, but now I see
-More (screen 1 of 3)     Set 1, song 1 of 1
+More (screen 1 of 3)                   9:42
 ```
 
 - Page Down shows the next screen and Page Up the one before. For a pedal
@@ -315,8 +315,14 @@ More (screen 1 of 3)     Set 1, song 1 of 1
   goes on past this screen. On the last screen of a song it names the next
   one and its key, `Next: Scarborough Fair, Em`, with the set where that
   starts a new one, `Set 2 next: Scarborough Fair, Em`; at a break it is
-  `Next: Break - 20:00`, and after the last song `End of the gig`. Where
-  there is room, the row also says which song of the set this is.
+  `Next: Break - 20:00`, and after the last song `End of the gig`.
+- At the far end of the bottom row is the time of day, from the laptop's
+  clock, for a stage with no clock in sight. It is shown the way the
+  setlist writes `On at`: `9:42` after `On at 9:15`, `21:42` after
+  `On at 21:15` or with no such line. In a wide enough window the row also
+  says which song of the set this is, `Set 1, song 3 of 11   9:42`. The
+  time stays when room is short: a long title of the next song is cut
+  short to make way for it, and the key after the title never is.
 - The charts are fitted to the window, so make the letters as big as you
   need them: lines are broken to fit as for a single chart. Change the size
   of the letters or of the window while it is running and the charts are

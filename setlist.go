@@ -865,7 +865,8 @@ func (g gigSong) plan() (plan, error) {
 // chart of a song with the setlist's notes around it, or a break.
 type gigPart struct {
 	place string // where in the night it comes: "Set 1, song 2 of 11" or "Break - 20:00"
-	next  string // what to call it while it is still to come: "Amazing Grace, Eb"
+	next  string // what to call it while it is still to come: "Amazing Grace"
+	key   string // the key it is played in, if it is a song and has one
 	opens string // the name of the set it is the first song of, if it is one
 	song  bool
 	rows  []row
@@ -932,10 +933,7 @@ func gigCharts(l setlist, st style, width int, stage bool) (head []row, parts []
 			if text := unreadReport(g.song, g.file); text != "" {
 				notice(text)
 			}
-			part := gigPart{song: true, next: g.title}
-			if g.key != "" {
-				part.next += ", " + g.key
-			}
+			part := gigPart{song: true, next: g.title, key: g.key}
 			if set.name != "" {
 				part.place = fmt.Sprintf("%s, song %d of %d", set.name, i+1, len(set.songs))
 				if i == 0 {

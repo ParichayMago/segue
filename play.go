@@ -205,6 +205,7 @@ type player struct {
 	st    style
 	w, h  int // the size of the window
 	parts []playPart
+	now   func() time.Time // what the clock in the bottom row is read from
 
 	part, screen int // what is on show: which part, and which screen of it
 }
@@ -302,37 +303,68 @@ func (p *player) move(m move) bool {
 	return p.part != part || p.screen != screen
 }
 
+// clock is the time of day as the bottom row shows it: on the clock the
+// setlist gives its start on, twelve-hour or twenty-four, and on the
+// twenty-four-hour one when the setlist gives no start.
+func (p *player) clock() string {
+	now := p.now()
+	c := clockTime{minutes: now.Hour()*60 + now.Minute(), day24: !p.list.hasStart || p.list.start.day24}
+	return c.after(0)
+}
+
 // last is the bottom row of the screen. It says whether the song goes on
-// past this screen or, when it ends here, what comes next; and, where there
-// is room, which song of the set this is.
+// past this screen or, when it ends here, what comes next. At its far end
+// is the time of day and, where there is room, which song of the set this
+// is.
 func (p *player) last() string {
 	cur := p.parts[p.part]
-	var text string
+	// What the row says, and the key at its end if it names a song in one.
+	var text, key string
 	switch {
 	case p.screen+1 < len(cur.screens):
 		text = fmt.Sprintf("More (screen %d of %d)", p.screen+1, len(cur.screens))
 	case p.part+1 < len(p.parts):
-		text = "Next: " + p.parts[p.part+1].next
-		if set := p.parts[p.part+1].opens; set != "" {
-			text = set + " next: " + p.parts[p.part+1].next
+		next := p.parts[p.part+1]
+		text = "Next: " + next.next
+		if next.opens != "" {
+			text = next.opens + " next: " + next.next
+		}
+		if next.key != "" {
+			key = ", " + next.key
 		}
 	default:
 		text = "End of the gig"
 	}
-	if !p.st.on {
-		// With nothing else to set it apart from the words above it.
-		text = "-- " + text + " --"
-	}
 	// The last column is left alone, as it is by the charts.
 	width := max(p.w-1, 1)
-	room := width - utf8.RuneCountInString(text)
-	switch place := utf8.RuneCountInString(cur.place); {
-	case place > 0 && room >= place+2:
-		text += strings.Repeat(" ", room-place) + cur.place
-	case p.st.on && room > 0:
-		text += strings.Repeat(" ", room)
+	count := utf8.RuneCountInString
+	end := p.clock()
+	room := width - count(end) - 2
+	if !p.st.on && count(text+key)+6 <= room {
+		// With nothing else to set it apart from the words above it.
+		text, key = "-- "+text, key+" --"
 	}
+	// The time is kept whatever has to give for it. What is too long to go
+	// in front of it is cut short before the key and not in it: Am cut to
+	// A would be another key.
+	if over := count(text+key) - room; over > 0 {
+		text = strings.TrimRight(clip(text, max(count(text)-over, 0)), " ")
+	}
+	text = clip(text+key, max(room, 0))
+	if cur.place != "" && count(text)+2+count(cur.place)+len(stageGap)+count(end) <= width {
+		end = cur.place + stageGap + end
+	}
+	text += strings.Repeat(" ", max(width-count(text)-count(end), 0)) + end
 	return p.st.footer(clip(text, width))
+}
+
+// bottom is what to write to the terminal to show the last row alone, which
+// is nothing in a window with no room for one.
+func (p *player) bottom() string {
+	if p.h < 2 {
+		return ""
+	}
+	return "\x1b[" + strconv.Itoa(p.h) + ";1H" + p.last() + "\x1b[K"
 }
 
 // clip cuts a row short at width letters, not counting the codes that style
@@ -364,24 +396,25 @@ func (p *player) frame() string {
 	cur := p.parts[p.part]
 	on := cur.rows[cur.screens[p.screen].from:cur.screens[p.screen].to]
 	var b strings.Builder
-	for y := range p.h {
+	for y := range max(p.h-1, 1) {
 		b.WriteString("\x1b[" + strconv.Itoa(y+1) + ";1H")
-		switch {
-		case y == p.h-1 && p.h > 1:
-			b.WriteString(p.last())
-		case y < len(on):
+		if y < len(on) {
 			b.WriteString(clip(on[y].text, max(p.w-1, 1)))
 		}
 		b.WriteString("\x1b[K")
 	}
+	b.WriteString(p.bottom())
 	return b.String()
 }
 
 // run shows the charts on out until a key asks to leave, the keyboard is
 // gone or stop says to: keys brings what the keyboard sends, and size is
-// asked at each tick how big the window is now.
+// asked at each tick how big the window is now. The bottom row is drawn
+// again at the first tick after the time of day on it has moved on.
 func (p *player) run(out io.Writer, keys <-chan []byte, stop <-chan os.Signal, tick <-chan time.Time, size func() (w, h int, ok bool)) error {
+	clock := "" // the time of day on the screen
 	draw := func(before string) error {
+		clock = p.clock()
 		_, err := io.WriteString(out, before+p.frame())
 		return err
 	}
@@ -413,6 +446,11 @@ func (p *player) run(out io.Writer, keys <-chan []byte, stop <-chan os.Signal, t
 			if w, h, ok := size(); ok && (w != p.w || h != p.h) {
 				p.layout(w, h)
 				if err := draw("\x1b[2J"); err != nil {
+					return err
+				}
+			} else if now := p.clock(); now != clock && p.h > 1 {
+				clock = now
+				if _, err := io.WriteString(out, p.bottom()); err != nil {
 					return err
 				}
 			}
@@ -469,11 +507,12 @@ func playCharts(l setlist, st style, stdin io.Reader, stdout io.Writer) error {
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(stop)
 	// The window is measured again a few times a second, which is how a
-	// change of its size or its font is noticed on every system.
+	// change of its size or its font is noticed on every system, and how
+	// the time of day on the bottom row is kept right.
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
 
-	p := &player{list: l, st: st}
+	p := &player{list: l, st: st, now: time.Now}
 	p.layout(w, h)
 	return p.run(out, keys, stop, tick.C, size)
 }

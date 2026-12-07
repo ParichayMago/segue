@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -292,7 +293,7 @@ var playSongs = with(gigSongs, "long.txt", lines(
 ))
 
 // playerFor makes a player for gig.txt among the given files, in a window w
-// letters wide and h rows high.
+// letters wide and h rows high, at 21:42 and 30 seconds.
 func playerFor(t *testing.T, files map[string]string, st style, w, h int) *player {
 	t.Helper()
 	dir := t.TempDir()
@@ -305,7 +306,7 @@ func playerFor(t *testing.T, files map[string]string, st style, w, h int) *playe
 	if len(r.problems) > 0 {
 		t.Fatalf("setlist: %q", r.problems)
 	}
-	p := &player{list: r.list, st: st}
+	p := &player{list: r.list, st: st, now: func() time.Time { return time.Date(2026, 12, 12, 21, 42, 30, 0, time.UTC) }}
 	p.layout(w, h)
 	return p
 }
@@ -351,7 +352,7 @@ func TestPlayingTheGig(t *testing.T) {
 			"n jumps to the next song, p to the one",
 			"    before",
 			"q leaves",
-			"-- Set 1 next: Amazing Grace, Eb --",
+			"Set 1 next: Amazing Grace, Eb     21:42",
 		),
 		lines(
 			"Amazing Grace   Key: Eb",
@@ -360,7 +361,7 @@ func TestPlayingTheGig(t *testing.T) {
 			"Amazing grace",
 			"",
 			"(straight in)",
-			"-- Next: The Long Road, D --",
+			"-- Next: The Long Road, D --      21:42",
 		),
 		lines(
 			"The Long Road   Key: D",
@@ -370,7 +371,7 @@ func TestPlayingTheGig(t *testing.T) {
 			"One and two",
 			"A         D",
 			"Three and four",
-			"-- More (screen 1 of 2) --",
+			"-- More (screen 1 of 2) --        21:42",
 		),
 		lines(
 			"[Verse 2]",
@@ -381,11 +382,11 @@ func TestPlayingTheGig(t *testing.T) {
 			"",
 			"[Outro]",
 			"| D | G | A | D |",
-			"-- Next: Break - 20:00 --",
+			"-- Next: Break - 20:00 --         21:42",
 		),
 		lines(
 			"Break - 20:00",
-			"-- Encore next: Scarborough Fair, Am --",
+			"Encore next: Scarborough Fai, Am  21:42",
 		),
 		lines(
 			"(Jo swaps to mandolin)",
@@ -394,7 +395,7 @@ func TestPlayingTheGig(t *testing.T) {
 			"",
 			"Am      G",
 			"Are you going",
-			"-- End of the gig --",
+			"-- End of the gig --              21:42",
 		),
 	}
 	if len(got) != len(want) {
@@ -459,7 +460,7 @@ func TestTopOfASongOnStage(t *testing.T) {
 		"Harbour Road   Key: G\nCapo: 2   Tempo: 96   Time: 6/8",
 		"Shanty",
 		"Shanty   Key: D",
-		"G       D\nRock me mama\n-- End of the gig --" + strings.Repeat(" ", 21) + "Set 1, song 5 of 5\n",
+		"G       D\nRock me mama\n-- End of the gig --" + strings.Repeat(" ", 13) + "Set 1, song 5 of 5   21:42\n",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("60 wide:\n got %q\nwant %q", got, want)
@@ -526,7 +527,7 @@ func TestFirstVerseComesUpWithTheTitle(t *testing.T) {
 		"Where the boats come in",
 		"A      E       A",
 		"On the evening tide",
-		"-- More (screen 1 of 2) --  Song 1 of 1",
+		"-- More (screen 1 of 2) --        21:42",
 	))
 	if rows := chartRows(parseSong([]byte(song)), "Key: A (moved from G)", keyMap{}, style{}, 39); screens(rows, 11)[:44] != "Harbour Road The Saltmen Key: A (moved from " {
 		t.Errorf("the printed chart is divided %s", screens(rows, 11))
@@ -664,7 +665,7 @@ func TestDirectionsInASongArePlainOnStage(t *testing.T) {
 		"(softly, and a good deal slower than",
 		"    you think it wants)",
 		"\x1b[1mG\x1b[0m  \x1b[1mD\x1b[0m  \x1b[1mEm\x1b[0m  \x1b[1mC\x1b[0m  (hold)",
-		"\x1b[7mEnd of the gig"+strings.Repeat(" ", 14)+"Song 1 of 1\x1b[0m",
+		"\x1b[7mEnd of the gig"+strings.Repeat(" ", 6)+"Song 1 of 1   21:42\x1b[0m",
 	))
 	out, _, _ := renderCharts(p.list, style{on: true}, 39)
 	if !strings.Contains(out, "\x1b[2m(let ring)\x1b[0m\n(slow down)\n\x1b[2m(softly, and a good deal slower than\x1b[0m\n") {
@@ -673,26 +674,70 @@ func TestDirectionsInASongArePlainOnStage(t *testing.T) {
 }
 
 func TestLastRowOfThePlayer(t *testing.T) {
-	// Where there is room, the last row also says which song this is.
-	p := playerFor(t, playSongs, style{}, 60, 10)
-	p.move(onward)
-	p.move(onward)
-	rows := strings.Split(window(t, p.frame(), 10), "\n")
-	check(t, rows[len(rows)-2], "-- More (screen 1 of 2) --"+strings.Repeat(" ", 15)+"Set 1, song 2 of 2")
+	// last is the bottom row once the keys have been pressed.
+	last := func(st style, w int, moves ...move) string {
+		t.Helper()
+		p := playerFor(t, playSongs, st, w, 14)
+		for _, m := range moves {
+			p.move(m)
+		}
+		rows := strings.Split(window(t, p.frame(), 14), "\n")
+		return rows[len(rows)-2]
+	}
+	// The time of day is at the far end, with which song this is in front
+	// of it where there is room for both.
+	check(t, last(style{}, 60, onward, onward), "-- More (screen 1 of 2) --"+strings.Repeat(" ", 7)+"Set 1, song 2 of 2   21:42")
+	check(t, last(style{}, 55, onward, onward), "-- More (screen 1 of 2) --"+strings.Repeat(" ", 2)+"Set 1, song 2 of 2   21:42")
+	check(t, last(style{}, 54, onward, onward), "-- More (screen 1 of 2) --"+strings.Repeat(" ", 22)+"21:42")
 
 	// In a terminal the row is picked out the whole way across, short of
-	// the last column, and is cut off if it is too long for the window.
-	p = playerFor(t, playSongs, style{on: true}, 60, 10)
-	p.move(onward)
-	rows = strings.Split(window(t, p.frame(), 10), "\n")
-	check(t, rows[len(rows)-2], "\x1b[7mNext: The Long Road, D"+strings.Repeat(" ", 19)+"Set 1, song 1 of 2\x1b[0m")
-	p = playerFor(t, playSongs, style{on: true}, 24, 10)
-	p.move(onward)
-	rows = strings.Split(window(t, p.frame(), 10), "\n")
-	check(t, rows[len(rows)-2], "\x1b[7mNext: The Long Road, D \x1b[0m")
-	p = playerFor(t, playSongs, style{on: true}, 20, 14)
-	rows = strings.Split(window(t, p.frame(), 14), "\n")
-	check(t, rows[len(rows)-2], "\x1b[7mSet 1 next: Amazing\x1b[0m")
+	// the last column.
+	check(t, last(style{on: true}, 60, onward), "\x1b[7mNext: The Long Road, D"+strings.Repeat(" ", 11)+"Set 1, song 1 of 2   21:42\x1b[0m")
+	check(t, last(style{on: true}, 40, onward), "\x1b[7mNext: The Long Road, D"+strings.Repeat(" ", 12)+"21:42\x1b[0m")
+
+	// The time stays when the row is too long for the window. What gives
+	// is the marks round what the row says, then the title of the next
+	// song, and never the key after the title.
+	check(t, last(style{}, 36, onward), "-- Next: The Long Road, D --  21:42")
+	check(t, last(style{}, 35, onward), "Next: The Long Road, D"+strings.Repeat(" ", 7)+"21:42")
+	check(t, last(style{}, 30, onward), "Next: The Long Road, D  21:42")
+	check(t, last(style{}, 29, onward), "Next: The Long Roa, D  21:42")
+	check(t, last(style{on: true}, 24, onward), "\x1b[7mNext: The Lon, D  21:42\x1b[0m")
+	check(t, last(style{on: true}, 20), "\x1b[7mSet 1 ne, Eb  21:42\x1b[0m")
+	check(t, last(style{}, 40, toEnd, skipBack), "Encore next: Scarborough Fai, Am  21:42")
+	for w := 1; w < 20; w++ {
+		if got := last(style{}, w); len(got) >= max(w, 2) {
+			t.Errorf("%d wide, the last row is %q", w, got)
+		}
+	}
+}
+
+// The time is on the clock the setlist gives its start on.
+func TestClockOfThePlayer(t *testing.T) {
+	tests := []struct {
+		start        string // the setlist's line, if it has one
+		hour, minute int
+		want         string
+	}{
+		{"", 21, 42, "21:42"},
+		{"", 9, 5, "9:05"},
+		{"", 0, 5, "0:05"},
+		{"On at 9:15", 21, 42, "9:42"},
+		{"On at 9:15", 9, 42, "9:42"},
+		{"On at 9.15pm", 21, 42, "9:42"},
+		{"On at 9:15", 0, 5, "12:05"},
+		{"On at 9:15", 12, 0, "12:00"},
+		{"On at 21:15", 21, 42, "21:42"},
+		{"On at 21:15", 0, 5, "0:05"},
+	}
+	for _, tt := range tests {
+		p := playerFor(t, with(gigSongs, "gig.txt", tt.start+"\ngrace.txt\n"), style{}, 40, 10)
+		p.now = func() time.Time { return time.Date(2026, 12, 12, tt.hour, tt.minute, 59, 0, time.Local) }
+		rows := strings.Split(window(t, p.frame(), 10), "\n")
+		if got := rows[len(rows)-2]; !strings.HasSuffix(got, "  "+tt.want) {
+			t.Errorf("%q at %d:%02d: the last row is %q, want it to end %q", tt.start, tt.hour, tt.minute, got, tt.want)
+		}
+	}
 }
 
 // A window of any size shows every row of every chart, none of them longer
@@ -743,7 +788,7 @@ func TestPlayerKeepsItsPlaceInANewSizeOfWindow(t *testing.T) {
 		"                       A",
 		"    eight and nine and ten",
 		"    and eleven",
-		"-- More (screen 3 of 4) --",
+		"More (screen 3 of 4)    21:42",
 	))
 	p.move(onward)
 	p.layout(80, 30)
@@ -762,7 +807,7 @@ func TestPlayerKeepsItsPlaceInANewSizeOfWindow(t *testing.T) {
 		"",
 		"[Outro]",
 		"| D | G | A | D |",
-		"-- Next: Break - 20:00 --"+strings.Repeat(" ", 36)+"Set 1, song 2 of 2",
+		"-- Next: Break - 20:00 --"+strings.Repeat(" ", 28)+"Set 1, song 2 of 2   21:42",
 	))
 }
 
@@ -831,6 +876,24 @@ func TestPlayerIsRunByTheKeyboard(t *testing.T) {
 	}
 	press("\x1b[6~")
 	check(t, top(), "[Outro]")
+
+	// The bottom row alone is drawn again once the minute has changed,
+	// and not at a tick before that.
+	start := p.now()
+	var later atomic.Int64
+	p.now = func() time.Time { return start.Add(time.Duration(later.Load()) * time.Second) }
+	tick <- time.Now()
+	later.Store(29)
+	tick <- time.Now()
+	later.Store(30)
+	tick <- time.Now()
+	select {
+	case row := <-frames:
+		check(t, row, "\x1b[7;1HNext: Break - 20:00     21:43\x1b[K")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the time wasn't drawn again")
+	}
+	tick <- time.Now()
 
 	press("q")
 	select {
