@@ -386,6 +386,7 @@ func TestPlayingTheGig(t *testing.T) {
 		),
 		lines(
 			"Break - 20:00",
+			"Back on at 22:02",
 			"Encore next: Scarborough Fai, Am  21:42",
 		),
 		lines(
@@ -670,6 +671,89 @@ func TestDirectionsInASongArePlainOnStage(t *testing.T) {
 	out, _, _ := renderCharts(p.list, style{on: true}, 39)
 	if !strings.Contains(out, "\x1b[2m(let ring)\x1b[0m\n(slow down)\n\x1b[2m(softly, and a good deal slower than\x1b[0m\n") {
 		t.Errorf("printed chart:\n%q", out)
+	}
+}
+
+// The screen for a break says when the band is back on: the length of the
+// break after the screen is reached.
+func TestBreakSaysWhenTheBandIsBackOn(t *testing.T) {
+	at := time.Date(2026, 12, 12, 21, 42, 30, 0, time.Local)
+	clock := func(hour, minute, second int) { at = time.Date(2026, 12, 12, hour, minute, second, 0, time.Local) }
+	playing := func(setlist string) *player {
+		t.Helper()
+		p := playerFor(t, with(playSongs, "gig.txt", setlist), style{}, 40, 10)
+		p.now = func() time.Time { return at }
+		return p
+	}
+	// shown does what the keys ask and gives the screen without its last row.
+	shown := func(p *player, moves ...move) string {
+		t.Helper()
+		for _, m := range moves {
+			p.move(m)
+		}
+		rows := strings.Split(window(t, p.frame(), p.h), "\n")
+		return strings.Join(rows[:len(rows)-2], "\n")
+	}
+
+	p := playing(playSongs["gig.txt"])
+	check(t, shown(p, skip, skip, skip), "Break - 20:00\nBack on at 22:02")
+
+	// The time is from when the screen was reached, however long it has
+	// been up since and whatever size the window is made.
+	clock(21, 50, 0)
+	check(t, shown(p), "Break - 20:00\nBack on at 22:02")
+	p.layout(30, 8)
+	check(t, shown(p), "Break - 20:00\nBack on at 22:02")
+
+	// A tap too many and a tap back leave it alone.
+	check(t, shown(p, onward), "(Jo swaps to mandolin)\n\nScarborough Fair   Key: Am\n\nAm      G\nAre you going")
+	clock(21, 51, 0)
+	check(t, shown(p, back), "Break - 20:00\nBack on at 22:02")
+	check(t, shown(p, skip, skipBack), "Break - 20:00\nBack on at 22:02")
+
+	// Reached again from the song before, the break starts again: the
+	// first time was a tap too many before the song was over.
+	check(t, shown(p, back), "[Outro]\n| D | G | A | D |")
+	clock(21, 55, 10)
+	check(t, shown(p, onward), "Break - 20:00\nBack on at 22:15")
+	clock(21, 58, 0)
+	check(t, shown(p, skipBack, skip), "Break - 20:00\nBack on at 22:18")
+
+	// Come to first from the set after, it starts then.
+	clock(21, 42, 30)
+	p = playing(playSongs["gig.txt"])
+	check(t, shown(p, toEnd, back), "Break - 20:00\nBack on at 22:02")
+
+	// The time is on the clock the setlist gives its start on, and goes
+	// round past twelve or midnight.
+	clock(23, 50, 0)
+	check(t, shown(playing("On at 9:15\ngrace.txt\nBreak 20 min\nEncore\nfair.txt\n"), skip, skip), "Break - 20:00\nBack on at 12:10")
+	check(t, shown(playing("On at 21:15\ngrace.txt\nBreak 20 min\nEncore\nfair.txt\n"), skip, skip), "Break - 20:00\nBack on at 0:10")
+	clock(12, 50, 59)
+	check(t, shown(playing("On at 9:15\ngrace.txt\nBreak 12:30\nEncore\nfair.txt\n"), skip, skip), "Break - 12:30\nBack on at 1:03")
+
+	// Its notes come under it, and in a terminal it is as heavy as the
+	// line over it.
+	p = playing("grace.txt\nBreak 20 min\nback on sharp, the bar shuts at eleven\nEncore\nfair.txt\n")
+	p.st = style{on: true}
+	p.layout(40, 10)
+	check(t, shown(p, skip, skip), "\x1b[1mBreak - 20:00\x1b[0m\n\x1b[1mBack on at 13:10\x1b[0m\n\n\x1b[1;7m(back on sharp, the bar shuts at\x1b[0m\n    \x1b[1;7meleven)\x1b[0m")
+
+	// Only a break between sets has a screen and a time of its own. One in
+	// the middle of a set is a note after the song before it, and a set of
+	// notes with no songs isn't a break.
+	p = playing("Set 1\ngrace.txt\nBreak 5 min\nThe Long Road\n\n[Raffle]\nwinners called from the stage\n\nEncore\nfair.txt\n")
+	for moved := true; moved; moved = p.move(onward) {
+		if text := shown(p); strings.Contains(text, "Back on") {
+			t.Errorf("a time to be back on with no break between sets:\n%s", text)
+		}
+	}
+	check(t, shown(p, toStart, skip, skip, skip), "Raffle\n\n(winners called from the stage)")
+
+	// The printed charts have the break as before.
+	out, _, _ := renderCharts(playing(playSongs["gig.txt"]).list, style{}, 39)
+	if !strings.Contains(out, "\n-- Break - 20:00 --\n\n-- Encore, song 1 of 1 --\n") {
+		t.Errorf("printed charts:\n%s", out)
 	}
 }
 

@@ -303,6 +303,14 @@ More (screen 1 of 3)                   9:42
 - It opens on the gig's name and notes. After that every song starts on a
   screen of its own, and so does a break between sets. Page Down on the last
   screen of the night does nothing.
+- The screen for a break between sets says when you are back on, under
+  the break's name: `Back on at 10:20`, on the same clock as the time in
+  the bottom row. That is the length of the break after you reach the
+  screen from the last song of the set. Going on into the next set and
+  back again leaves the time as it is, so a tap too many doesn't move it;
+  going back into the last song and reaching the break again starts it
+  again. A break in the middle of a set has no screen of its own, and so
+  no time.
 - A song's title and its key for the night share the top row, so that the
   first verse comes up with them. The lines under the title, such as the
   band, and the length are left to `-charts`. The capo, tempo and time, for

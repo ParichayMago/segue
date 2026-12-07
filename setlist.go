@@ -868,6 +868,7 @@ type gigPart struct {
 	next  string // what to call it while it is still to come: "Amazing Grace"
 	key   string // the key it is played in, if it is a song and has one
 	opens string // the name of the set it is the first song of, if it is one
+	pause int    // how many seconds it lasts, if it is a break
 	song  bool
 	rows  []row
 }
@@ -919,7 +920,7 @@ func gigCharts(l setlist, st style, width int, stage bool) (head []row, parts []
 			}
 			r := &renderer{st: st, width: width, blank: true}
 			asides(r, set.before)
-			parts = append(parts, gigPart{place: name, next: name, rows: r.rows})
+			parts = append(parts, gigPart{place: name, next: name, pause: set.pause, rows: r.rows})
 		}
 		for i, g := range set.songs {
 			p, err := g.plan()

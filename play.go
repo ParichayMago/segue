@@ -207,6 +207,10 @@ type player struct {
 	parts []playPart
 	now   func() time.Time // what the clock in the bottom row is read from
 
+	// backOn is when each break that has been reached is over, by the
+	// number of its part.
+	backOn map[int]time.Time
+
 	part, screen int // what is on show: which part, and which screen of it
 }
 
@@ -245,6 +249,9 @@ func (p *player) layout(w, h int) {
 			// of the chart. A break has nothing else to say what it is.
 			r := blank()
 			r.text(part.place, p.st.section)
+			if back, reached := p.backOn[len(p.parts)]; reached {
+				r.text("Back on at "+p.clockAt(back), p.st.section)
+			}
 			r.gap()
 			r.add(part.rows)
 			part.place, part.rows = "", r.rows
@@ -270,45 +277,70 @@ func (p *player) layout(w, h int) {
 // move does what a key asks, and reports whether that changed the screen.
 func (p *player) move(m move) bool {
 	part, screen := p.part, p.screen
+	last := func() int { return len(p.parts[p.part].screens) - 1 }
+	atEnd := false // a part come to is shown from its last screen
 	switch m {
 	case onward:
 		switch {
-		case p.screen+1 < len(p.parts[p.part].screens):
+		case p.screen < last():
 			p.screen++
 		case p.part+1 < len(p.parts):
-			p.part, p.screen = p.part+1, 0
+			p.part++
 		}
 	case back:
 		switch {
 		case p.screen > 0:
 			p.screen--
 		case p.part > 0:
-			p.part--
-			p.screen = len(p.parts[p.part].screens) - 1
+			p.part, atEnd = p.part-1, true
 		}
 	case toStart:
 		p.part, p.screen = 0, 0
 	case toEnd:
-		p.part = len(p.parts) - 1
-		p.screen = len(p.parts[p.part].screens) - 1
+		p.part, atEnd = len(p.parts)-1, true
+		p.screen = last()
 	case skip:
 		// A break between sets is a stop on the way, so that dropping the
 		// last song of a set doesn't pass over the break and its notes.
 		if p.part+1 < len(p.parts) {
-			p.part, p.screen = p.part+1, 0
+			p.part++
 		}
 	case skipBack:
 		p.part, p.screen = max(p.part-1, 0), 0
 	}
+	if p.part != part {
+		p.screen = 0
+		if p.reach(part); atEnd {
+			p.screen = last()
+		}
+	}
 	return p.part != part || p.screen != screen
+}
+
+// reach is called when the part on show has changed from another, and
+// starts the clock on a break: its screen says when the band is back on,
+// which is the length of the break after the screen is reached from the
+// song before it. Coming back to the screen from the set after it leaves
+// that time alone, so that a tap too many and a tap back don't move it.
+func (p *player) reach(from int) {
+	pause := p.parts[p.part].pause
+	if _, started := p.backOn[p.part]; pause == 0 || started && from > p.part {
+		return
+	}
+	if p.backOn == nil {
+		p.backOn = map[int]time.Time{}
+	}
+	p.backOn[p.part] = p.now().Add(time.Duration(pause) * time.Second)
+	p.layout(p.w, p.h)
 }
 
 // clock is the time of day as the bottom row shows it: on the clock the
 // setlist gives its start on, twelve-hour or twenty-four, and on the
 // twenty-four-hour one when the setlist gives no start.
-func (p *player) clock() string {
-	now := p.now()
-	c := clockTime{minutes: now.Hour()*60 + now.Minute(), day24: !p.list.hasStart || p.list.start.day24}
+func (p *player) clock() string { return p.clockAt(p.now()) }
+
+func (p *player) clockAt(t time.Time) string {
+	c := clockTime{minutes: t.Hour()*60 + t.Minute(), day24: !p.list.hasStart || p.list.start.day24}
 	return c.after(0)
 }
 
